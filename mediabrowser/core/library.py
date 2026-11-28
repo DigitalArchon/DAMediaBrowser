@@ -3,7 +3,9 @@
 
 import copy
 import os
+import threading
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import (
@@ -562,41 +564,159 @@ def remove_videos(data, video_ids) -> int:
     return removed
 
 
+def _present(listings: dict, path: str) -> bool:
+    """Whether a file is in its folder, each folder listed once: over a
+    network share every look is a round trip, and a library's videos sit a
+    few dozen to a folder. A folder that can't be listed is None."""
+    folder, name = os.path.split(path)
+    if folder not in listings:
+        try:
+            listings[folder] = set(os.listdir(folder))
+        except OSError:
+            listings[folder] = None
+    names = listings[folder]
+    return names is not None and name in names
+
+
 def missing_videos(data):
     """The ids of stored videos whose files are no longer where they were.
 
     Libraries store absolute paths, so moving or unmounting media leaves
     entries that look fine until something tries to play them. Naming them
     is better than a playback failure with no explanation.
+
+    Every folder is looked at, so this can take as long as the disk does:
+    the window uses `presence`, on a worker thread.
     """
-    # Each folder is listed once rather than each video looked for: over a
-    # network share every look is a round trip, and a library's videos sit
-    # a few dozen to a folder.
     listings: dict[str, set | None] = {}
-
-    def present(path: str) -> bool:
-        folder, name = os.path.split(path)
-        if folder not in listings:
-            try:
-                listings[folder] = set(os.listdir(folder))
-            except OSError:
-                listings[folder] = None
-        names = listings[folder]
-        return names is not None and name in names
-
     return [video_id for video_id, video in data["videos"].items()
-            if not present(str(video["path"]))]
+            if not _present(listings, str(video["path"]))]
 
 
-def missing_by_folder(data, video_ids) -> list[dict]:
+# How long a library's folder may take to answer before it is taken as not
+# connected. A network share whose server has gone takes a minute or more to
+# give up on each look, and one mounted "hard" never does - and a library is
+# hundreds of folders.
+ANSWER_SECONDS = 4.0
+
+# Folders being looked at, each on a thread of its own: (thread, answer). A
+# look at a share that has gone can't be called off, so the thread is left to
+# it, and the same folder isn't asked again until it answers - anyone asking
+# meanwhile waits for that answer instead.
+_looking: dict[str, tuple[threading.Thread, dict]] = {}
+_looking_lock = threading.Lock()
+
+
+def _ask(folder: str) -> tuple[threading.Thread, dict]:
+    """List a folder on a thread of its own, or join the look at it under
+    way; (thread, answer), the answer's "names" set once the thread is done:
+    the folder's names, or None if it couldn't be listed."""
+    with _looking_lock:
+        under_way = _looking.get(folder)
+        if under_way is not None:
+            return under_way
+        answer: dict = {}
+
+        def look():
+            try:
+                answer["names"] = set(os.listdir(folder))
+            except OSError:
+                answer["names"] = None
+            finally:
+                with _looking_lock:
+                    if _looking.get(folder, (None,))[0] is thread:
+                        del _looking[folder]
+
+        thread = threading.Thread(target=look, daemon=True, name="mediabrowser-look")
+        _looking[folder] = (thread, answer)
+    thread.start()
+    return thread, answer
+
+
+def still_looking(folder) -> bool:
+    """Whether a look at this folder hasn't come back yet."""
+    with _looking_lock:
+        return str(folder) in _looking
+
+
+@dataclass(frozen=True)
+class Presence:
+    """What is there of the libraries on show, as looked at once:
+
+    - `missing`: the videos whose files aren't where they were;
+    - `not_connected`: the libraries whose folder didn't answer, or is empty
+      while it holds videos - a network share that has dropped, a drive
+      unplugged, a mount point with nothing mounted on it. Their videos are
+      all in `missing`; none of their folders was looked at;
+    - `gone_folders`: the folders, of the libraries that answered, that
+      couldn't be listed.
+    """
+
+    missing: frozenset = field(default_factory=frozenset)
+    not_connected: tuple = ()
+    gone_folders: frozenset = field(default_factory=frozenset)
+
+    def connected(self, path) -> bool:
+        """Whether a video (or folder) is in a library that answered."""
+        return not any(store.is_under(str(path), root) for root in self.not_connected)
+
+
+def _answers(roots, timeout: float) -> dict:
+    """{root: its names, or None}, each asked at once and given `timeout`
+    seconds between them; a folder that hasn't answered by then is None."""
+    asked = {root: _ask(root) for root in roots}
+    deadline = time.monotonic() + timeout
+    answers = {}
+    for root, (thread, answer) in asked.items():
+        thread.join(max(0.0, deadline - time.monotonic()))
+        answers[root] = answer.get("names") if not thread.is_alive() else None
+    return answers
+
+
+def answering(roots, timeout: float = ANSWER_SECONDS) -> list[str]:
+    """The libraries of `roots` whose folder answers now - with something in
+    it - asking nothing but each folder itself. For a library not connected,
+    to find out when it's back."""
+    return [root for root, names in _answers(list(roots), timeout).items() if names]
+
+
+def presence(libraries, timeout: float = ANSWER_SECONDS) -> Presence:
+    """Look at what's there of `libraries`, [(root, {video_id: path})].
+
+    Each library's own folder is asked first, all of them at once, and given
+    `timeout` seconds to answer: a share that has gone then costs that once,
+    not a wait at every one of its folders. A worker thread's job - even a
+    library that answers is one listing per folder.
+    """
+    answers = _answers([root for root, videos in libraries if root and videos], timeout)
+    not_connected = [root for root, names in answers.items() if not names]
+    listings: dict[str, set | None] = {
+        root: names for root, names in answers.items() if names}
+    missing = set()
+    for root, videos in libraries:
+        if root in not_connected:
+            missing.update(videos)
+            continue
+        missing.update(video_id for video_id, path in videos.items()
+                       if not _present(listings, str(path)))
+    return Presence(
+        missing=frozenset(missing),
+        not_connected=tuple(not_connected),
+        gone_folders=frozenset(folder for folder, names in listings.items() if names is None),
+    )
+
+
+def missing_by_folder(data, video_ids, seen: Presence) -> list[dict]:
     """Missing videos grouped by the folder each was in, folders and the
     videos in them in order:
-        [{"folder": str, "exists": bool, "videos": [(video_id, name, path)]}]
+        [{"folder": str, "exists": bool, "connected": bool,
+          "videos": [(video_id, name, path)]}]
 
     Whether the folder is there itself tells a file moved or deleted from a
-    folder that's still there apart from a whole folder renamed or moved,
-    or a share or drive not connected. That costs one look per folder, not
-    per video.
+    folder that's still there apart from a whole folder renamed or moved.
+    `connected` is False for a folder in a library that isn't (a share or
+    drive not there): whether it exists isn't known, and isn't asked. All of
+    it as `seen` found it, so nothing is looked at again here.
     """
     groups: dict[str, list] = {}
     for video_id in video_ids:
@@ -608,7 +728,8 @@ def missing_by_folder(data, video_ids) -> list[dict]:
             (video_id, video["display_name"], path)
         )
     return [
-        {"folder": folder, "exists": os.path.isdir(folder),
+        {"folder": folder, "connected": seen.connected(folder),
+         "exists": seen.connected(folder) and folder not in seen.gone_folders,
          "videos": sorted(videos, key=lambda v: (v[2].casefold(), v[1].casefold()))}
         for folder, videos in sorted(groups.items(), key=lambda g: g[0].casefold())
     ]

@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from mediabrowser.core import library, naming, utils
 from mediabrowser.gui import covers, identified
+from mediabrowser.gui.grid_view import NOT_CONNECTED_TIP
 from mediabrowser.gui.plain import tooltip
 
 THUMB = 28
@@ -98,7 +99,8 @@ class ListView(QTreeWidget):
     # --- population ------------------------------------------------------
 
     def populate(
-        self, videos, missing=(), search: str = "", hidden=(), keep_position=False
+        self, videos, missing=(), search: str = "", hidden=(), keep_position=False,
+        away=(),
     ) -> None:
         """Fill the list with (video_id, video) pairs, in the order given.
 
@@ -107,9 +109,10 @@ class ListView(QTreeWidget):
         listing every chapter of every disc unasked would bury the shelf.
         Videos in `hidden` (only passed when hidden folders are being shown)
         are dimmed and marked. `keep_position` keeps the list scrolled where
-        it was, as the grid does.
+        it was, as the grid does. `away`: as the grid's.
         """
         missing = set(missing)
+        away = set(away)
         hidden = set(hidden)
         scrolled = self.verticalScrollBar().value() if keep_position else 0
         # The video picked stays picked, as the shelf stays scrolled.
@@ -154,7 +157,11 @@ class ListView(QTreeWidget):
             row.setSizeHint(0, QSize(0, THUMB + 8))
 
             tip = f"{name}\n{video['path']}"
-            if video_id in missing:
+            if video_id in away:
+                row.setText(0, f"{name}  (not connected)")
+                row.setForeground(0, QColor("#e0af68"))
+                tip = f"{tip}\n\n{NOT_CONNECTED_TIP}"
+            elif video_id in missing:
                 row.setText(0, f"{name}  (file missing)")
                 row.setForeground(0, QColor("#e0af68"))
                 tip = f"{tip}\n\nThis file is no longer at that path."

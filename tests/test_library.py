@@ -135,9 +135,13 @@ class TestMissingVideos:
             "a": {"path": str(kept / "Copperfield Hall.mkv"), "display_name": "Copperfield"},
             "c": {"path": str(gone / "Paper Lanterns.mkv"), "display_name": "Paper Lanterns"},
         }
-        groups = library.missing_by_folder(data, ["b", "c", "a", "not-a-video"])
-        assert [(g["folder"], g["exists"]) for g in groups] == [
-            (str(kept), True), (str(gone), False),
+        seen = library.presence(
+            [(str(tmp_path), {vid: v["path"] for vid, v in data["videos"].items()})]
+        )
+        assert seen.missing == {"a", "b", "c"}
+        groups = library.missing_by_folder(data, ["b", "c", "a", "not-a-video"], seen)
+        assert [(g["folder"], g["exists"], g["connected"]) for g in groups] == [
+            (str(kept), True, True), (str(gone), False, True),
         ]
         assert [v[0] for v in groups[0]["videos"]] == ["a", "b"]
         assert groups[1]["videos"] == [("c", "Paper Lanterns", str(gone / "Paper Lanterns.mkv"))]

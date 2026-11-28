@@ -56,10 +56,21 @@ def window(app, tmp_path, monkeypatch):
         "live": _video(root / "Live" / "Budokan.mkv", "Budokan"),
         "trailer": _video(root / "Extras" / "Trailers" / "Teaser.mkv", "Teaser", 1),
     }
-    w.refresh_library()
+    refreshed(w)
     yield w
     w.player.stop()
     w.close()
+
+
+def refreshed(window):
+    """Refresh the shelf, and wait for the look at which files are there:
+    it's a worker thread's."""
+    from PySide6.QtWidgets import QApplication
+
+    from tests.test_chapters_dialog import pump
+
+    window.refresh_library()
+    assert pump(QApplication.instance(), lambda: not window.looking_for_files())
 
 
 def _labels(menu):
@@ -205,7 +216,7 @@ class TestMissingVideos:
 
         monkeypatch.setattr(MainWindow, "_ask", lambda self, *a, **k: True)
         Path(window.data["videos"]["trailer"]["path"]).unlink()
-        window.refresh_library()
+        refreshed(window)
         _trigger(
             window.grid.context_menu_for(_grid_item(window, "trailer")), "Remove from Library…"
         )
@@ -223,7 +234,7 @@ class TestMissingVideos:
 
         monkeypatch.setattr(MainWindow, "_ask", lambda self, *a, **k: True)
         Path(window.data["videos"]["trailer"]["path"]).unlink()
-        window.refresh_library()
+        refreshed(window)
         window.remove_missing_videos()
         assert list(window.data["videos"]) == ["live"]
 
@@ -234,7 +245,7 @@ class TestMissingVideos:
 
         monkeypatch.setattr(MainWindow, "_ask", lambda self, *a, **k: False)
         Path(window.data["videos"]["trailer"]["path"]).unlink()
-        window.refresh_library()
+        refreshed(window)
         window.remove_missing_videos()
         assert "trailer" in window.data["videos"]
 
@@ -244,7 +255,7 @@ class TestMissingVideos:
 
         assert window.show_missing_button.isHidden()
         Path(window.data["videos"]["trailer"]["path"]).unlink()
-        window.refresh_library()
+        refreshed(window)
         assert not window.show_missing_button.isHidden()
         assert "1 missing" in window.status_label.text()
 
@@ -264,7 +275,7 @@ class TestMissingVideos:
         window.data["videos"]["second"] = _video(root / "Live" / "Northbound.mkv", "Northbound")
         Path(window.data["videos"]["second"]["path"]).unlink()
         shutil.rmtree(root / "Extras" / "Trailers")
-        window.refresh_library()
+        refreshed(window)
         window.show_missing_videos()
 
         dialog = shown[0]
@@ -295,7 +306,7 @@ class TestMissingVideos:
         monkeypatch.setattr(missing_dialog.MissingDialog, "exec",
                             lambda self: self.remove_button.click() or 1)
         Path(window.data["videos"]["trailer"]["path"]).unlink()
-        window.refresh_library()
+        refreshed(window)
         window.show_missing_videos()
         assert len(asked) == 1
         assert list(window.data["videos"]) == ["live"]

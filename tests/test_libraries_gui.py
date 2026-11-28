@@ -213,8 +213,9 @@ class TestWhileAJobRuns:
             return None
 
         monkeypatch.setattr(artwork, "find", find)
-        window.refresh_library()  # Concerts' cover: a job, held at the gate
-        assert window._artwork_job is not None
+        # Concerts' cover: a job once its file has been seen, held at the gate.
+        window.refresh_library()
+        assert pump(app, lambda: window._artwork_job is not None)
         window.show_libraries(roots)  # Festivals arrives while it runs
         gate.set()
         assert pump(app, lambda: window._artwork_job is None and len(asked) == 2)

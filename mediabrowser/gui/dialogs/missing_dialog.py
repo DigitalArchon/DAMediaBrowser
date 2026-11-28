@@ -6,7 +6,9 @@ it, under the folder it was in.
 For when files have been moved somewhere else by mistake, or a drive or
 share isn't connected: what's missing, and from where, at a glance. A
 folder that isn't there at all says so - that's usually one folder moved
-or renamed, or a whole share away, not many files lost one by one.
+or renamed, or a whole share away, not many files lost one by one. A folder in a
+library that isn't connected - its share or drive didn't answer - says that
+instead: whether it's there can't be told until it is.
 
 Nothing is changed here. Remove Missing Videos… hands back to the main
 window, which asks before forgetting anything.
@@ -34,6 +36,7 @@ from PySide6.QtWidgets import (
 from mediabrowser.gui.plain import tooltip
 
 FOLDER_GONE = "folder not found"
+NOT_CONNECTED = "its library isn't connected"
 INTRO = (
     "These videos' files aren't where the library last saw them, listed under the "
     "folder each was in. If they were moved by mistake, put them back and they'll "
@@ -47,6 +50,8 @@ def _count(n: int) -> str:
 
 
 def folder_note(group: dict) -> str:
+    if not group.get("connected", True):
+        return f"{_count(len(group['videos']))} - {NOT_CONNECTED}"
     return FOLDER_GONE if not group["exists"] else f"{_count(len(group['videos']))} missing"
 
 

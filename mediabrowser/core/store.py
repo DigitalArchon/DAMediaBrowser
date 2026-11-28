@@ -92,7 +92,7 @@ def _normalize(data: dict) -> dict:
 
 
 def _file_for_root(root) -> Path:
-    digest = hashlib.sha1(str(Path(root).resolve()).encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha1(_norm(root).encode("utf-8")).hexdigest()[:16]
     return config.LIBRARIES_DIR / f"{digest}.json"
 
 
@@ -159,7 +159,21 @@ _flagged: tuple = (None, -1, [])
 
 
 def _norm(root) -> str:
+    """A folder as libraries are stored by: absolute, its links resolved.
+
+    A library's own folder, as stored, is that already, and isn't resolved
+    again: resolving looks at every folder along the path, and on a network
+    share that has gone each look can take a minute - or, mounted "hard",
+    never come back. Loading or saving a library must not wait on its disk.
+    """
+    root = str(root)
+    with _lock:
+        if any(root in tree["libraries"] for tree in _trees()):
+            return root
     return str(Path(root).resolve())
+
+
+as_stored = _norm
 
 
 def _under(path, root) -> bool:

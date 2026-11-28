@@ -163,7 +163,8 @@ class GridView(QListWidget):
     # --- population ------------------------------------------------------
 
     def populate(
-        self, videos: list[tuple[str, dict]], missing=(), hidden=(), keep_position=False
+        self, videos: list[tuple[str, dict]], missing=(), hidden=(), keep_position=False,
+        away=(),
     ) -> None:
         """Fill the shelf with (video_id, video) pairs, in the order given.
 
@@ -172,12 +173,15 @@ class GridView(QListWidget):
         say so rather than failing only when someone presses play. `hidden`
         names videos in hidden folders, which are only passed in at all when
         hidden folders are being shown - and then they are marked as such.
+        `away` names the missing videos whose library isn't connected: their
+        files aren't lost, their share or drive is away.
 
         `keep_position` keeps the shelf scrolled where it was: hiding a tile
         halfway down should close the gap, not throw the view back to the top.
         """
         missing = set(missing)
         hidden = set(hidden)
+        away = set(away)
         scrolled = self.verticalScrollBar().value() if keep_position else 0
         # The video picked stays picked, as the shelf stays scrolled.
         chosen = self.selected_video_id() if keep_position else None
@@ -185,7 +189,8 @@ class GridView(QListWidget):
         self.clear()
 
         labels = [
-            (video_id, video, _label_for(video, video_id in missing, video_id in hidden))
+            (video_id, video, _label_for(video, video_id in missing, video_id in hidden,
+                                         video_id in away))
             for video_id, video in videos
         ]
         cell = QSize(CELL_WIDTH, CHROME_HEIGHT + self._tallest_label(
@@ -211,7 +216,10 @@ class GridView(QListWidget):
                 f"{utils.format_seconds(video['duration'])} · {state.describe()}\n"
                 f"{video['path']}"
             )
-            if video_id in missing:
+            if video_id in away:
+                item.setForeground(QColor("#e0af68"))
+                tip = f"{tip}\n\n{NOT_CONNECTED_TIP}"
+            elif video_id in missing:
                 item.setForeground(QColor("#e0af68"))
                 tip = f"{tip}\n\nThis file is no longer at that path."
             elif video_id in hidden:
@@ -312,11 +320,20 @@ class GridView(QListWidget):
 _WRAP_HERE = "\u200b"
 
 
-def _label_for(video: dict, is_missing: bool, is_hidden: bool = False) -> str:
+NOT_CONNECTED_TIP = (
+    "Its library isn't connected: a network share or drive that isn't there right "
+    "now. Nothing has been lost - reconnect it and it's back."
+)
+
+
+def _label_for(video: dict, is_missing: bool, is_hidden: bool = False,
+               is_away: bool = False) -> str:
     # A disc's folder name is often one long word joined by underscores
     # ("BABYMETAL_LEGEND_MM_20NIGHT"), which word wrap can't break and the
     # tile then cuts off at both sides: let it wrap after each underscore.
     name = video["display_name"].replace("_", "_" + _WRAP_HERE)
+    if is_away:
+        return f"{name}\n(not connected)"
     if is_missing:
         return f"{name}\n(file missing)"
     if is_hidden:

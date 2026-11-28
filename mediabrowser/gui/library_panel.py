@@ -47,6 +47,13 @@ LIBRARY_FLAG_TEXT = {
 }
 
 
+NOT_CONNECTED_TIP = (
+    "Its folder isn't answering: a network share that has dropped, or a drive "
+    "that isn't plugged in. Nothing in it has been changed or forgotten - reconnect "
+    "it and its videos are back, named as before."
+)
+
+
 class LibraryPanel(QWidget):
     library_chosen = Signal(str)  # show this one alone
     libraries_chosen = Signal(list)  # show these together
@@ -63,6 +70,8 @@ class LibraryPanel(QWidget):
         super().__init__()
         self._roots: list[str] = []
         self._current: list[str] = []
+        # The libraries whose folder didn't answer when last looked at.
+        self._not_connected: set[str] = set()
         self.setMinimumWidth(170)
 
         self.list = QListWidget()
@@ -128,12 +137,17 @@ class LibraryPanel(QWidget):
 
     # --- population ------------------------------------------------------
 
-    def refresh(self, current=None) -> None:
+    def refresh(self, current=None, not_connected=None) -> None:
         """Reload the list, with the libraries on show - `current`, a root or
-        a list of them, or whichever were before - ticked."""
+        a list of them, or whichever were before - ticked, and those
+        `not_connected` (or whichever were before) marked so."""
         if current is not None:
             roots = [current] if isinstance(current, str) else list(current)
-            self._current = [str(Path(root).resolve()) for root in roots if root]
+            # As stored, not looked up on disk: a library's folder may be on
+            # a share that has gone, where every look waits.
+            self._current = [store.as_stored(root) for root in roots if root]
+        if not_connected is not None:
+            self._not_connected = set(not_connected)
 
         self.list.blockSignals(True)
         self.list.clear()
@@ -162,6 +176,9 @@ class LibraryPanel(QWidget):
                 text += f" · in {Path(within).name or within}"
                 tip += (f"\n\nInside the {Path(within).name or within} library: they share "
                         "titles and chapters.")
+            if root in self._not_connected:
+                text += " · Not connected"
+                tip += f"\n\n{NOT_CONNECTED_TIP}"
             if lib.get("locked"):
                 text += " · Locked"
                 tip += f"\n\n{protection.LOCKED_TIP}"

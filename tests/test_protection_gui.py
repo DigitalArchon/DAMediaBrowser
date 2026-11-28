@@ -151,6 +151,7 @@ class TestPrivate:
         monkeypatch.setattr(artwork, "is_resolved", lambda video_id: bool(asked))
         monkeypatch.setattr(artwork, "find",
                             lambda video_id, video, release_id=None: asked.append(release_id))
+        assert pump(app, lambda: not window.looking_for_files())  # its file is seen there
         window._artwork_job = None
         window._resolve_artwork()
         assert pump(app, lambda: window._artwork_job is None)

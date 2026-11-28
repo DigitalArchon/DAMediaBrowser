@@ -77,6 +77,9 @@ from mediabrowser.gui.worker import run_job
 # Typing filters the whole shelf, so it waits for a pause rather than
 # rebuilding on every keystroke the way the old UI did.
 SEARCH_DEBOUNCE_MS = 180
+# How often a library that isn't connected is asked whether it's back: one
+# look at its own folder, nothing else of it.
+REASK_SECONDS = 30
 
 # How often the transport bar asks mpv where it has got to. Fine enough for a
 # seek bar to look live, coarse enough that the round trips cost nothing.
@@ -164,6 +167,22 @@ class MainWindow(QMainWindow):
         saved_sort = store.load_app_settings().get(SORT_SETTING)
         self._sort = next((mode for mode in SORT_MODES if mode[0] == saved_sort), SORT_MODES[0])
         self._missing: set[str] = set()
+        # What the last look at the shelf's files found (library.presence),
+        # the videos it looked for, and the look under way, if one is: it runs
+        # on a worker thread, since a library on a network share that has gone
+        # can keep each look waiting for a minute.
+        self._presence = library.Presence()
+        self._looked_for: set[str] = set()
+        self._look_job = None
+        self._look_again = False
+        # Set once the window has closed: nothing new is started after it.
+        self._closed = False
+        # While a library on show isn't connected, its folder alone is asked
+        # now and then, to find out when it's back.
+        self._reask_timer = QTimer(self)
+        self._reask_timer.setInterval(REASK_SECONDS * 1000)
+        self._reask_timer.timeout.connect(self._reask_not_connected)
+        self._reask_job = None
         self._open_video_id: str | None = None
         # Whether videos in hidden folders are on the shelf. Deliberately not
         # remembered across restarts: hidden is meant to stay hidden.
@@ -505,7 +524,7 @@ class MainWindow(QMainWindow):
             "Show only videos whose chapters aren't all named yet, or that haven't "
             "been split into songs"
         )
-        self.needs_work_check.toggled.connect(lambda _on: self.refresh_library())
+        self.needs_work_check.toggled.connect(lambda _on: self.refresh_library(look=False))
         bar.addWidget(self.needs_work_check)
 
         bar.addSeparator()
@@ -520,7 +539,9 @@ class MainWindow(QMainWindow):
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(SEARCH_DEBOUNCE_MS)
-        self._search_timer.timeout.connect(self.refresh_library)
+        # A search only picks among what's on the shelf: the files aren't
+        # looked at again for it.
+        self._search_timer.timeout.connect(lambda: self.refresh_library(look=False))
 
     def set_view(self, mode: int, remember: bool = True) -> None:
         """Switch the shelf between covers and list.
@@ -934,7 +955,7 @@ class MainWindow(QMainWindow):
         self._show_hidden = on
         if self.show_hidden_check.isChecked() != on:
             self.show_hidden_check.setChecked(on)
-        self.refresh_library()
+        self.refresh_library(look=False)
 
     def set_sort(self, key: str) -> None:
         for mode in SORT_MODES:
@@ -944,21 +965,31 @@ class MainWindow(QMainWindow):
                 settings[SORT_SETTING] = key
                 store.save_app_settings(settings)
                 break
-        self.refresh_library()
+        self.refresh_library(look=False)
 
-    def refresh_library(self) -> None:
+    def refresh_library(self, look: bool = True) -> None:
+        """Fill the shelf again. `look` looks again, on a worker thread, at
+        which videos' files are there; until it's back, the shelf shows what
+        the last look found. A search, a sort or a filter only picks among
+        what's on the shelf, and doesn't look."""
         search = self.search.text().strip().lower()
         hidden_ids = self._hidden_ids()
         videos = self._sorted_videos(hidden_ids)
-        self._missing = set(library.missing_videos(self.data))
+        self._missing = {video_id for video_id in self._presence.missing
+                         if video_id in self.data["videos"]}
+        if look:
+            self._look_for_files()
         # Only shown videos can be marked; with hidden ones filtered out
         # there is nothing to mark.
         marked = hidden_ids if self._show_hidden else set()
         keep = search == self._shelf_search
         self._shelf_search = search
+        away = {video_id for video_id in self._missing
+                if not self._presence.connected(self.data["videos"][video_id]["path"])}
 
-        self.grid.populate(videos, self._missing, marked, keep_position=keep)
-        self.list.populate(videos, self._missing, search, marked, keep_position=keep)
+        self.grid.populate(videos, self._missing, marked, keep_position=keep, away=away)
+        self.list.populate(videos, self._missing, search, marked, keep_position=keep,
+                           away=away)
 
         # A search is a question about chapters, and only the list can answer
         # it - so searching switches to it, and clearing puts back whichever
@@ -977,7 +1008,8 @@ class MainWindow(QMainWindow):
         self._resolve_artwork()
 
         roots = self.shown.roots()
-        self.libraries.refresh(roots)
+        away_roots = [root for root in roots if root in self._presence.not_connected]
+        self.libraries.refresh(roots, not_connected=self._presence.not_connected)
         if roots:
             total = len(self.data["videos"])
             shown = len(videos)
@@ -995,11 +1027,96 @@ class MainWindow(QMainWindow):
                 text += f" · {waiting} to identify"
             if hidden_ids:
                 text += f" · {len(hidden_ids)} hidden"
-            if self._missing:
-                text += f" · {len(self._missing)} missing"
+            # Videos in a library that isn't connected aren't lost, and aren't
+            # counted as missing: the library is said to be away instead.
+            gone = self._missing - away
+            if gone:
+                text += f" · {len(gone)} missing"
+                state = "warning"
+            for root in away_roots:
+                text += f" · {self._library_name(root)} isn't connected"
                 state = "warning"
             self._set_status(text, state)
         self.show_missing_button.setVisible(bool(roots) and bool(self._missing))
+
+    def _library_name(self, root: str) -> str:
+        """A library on show, as the library list names it."""
+        shown = self.shown.library_at(root)
+        uri = shown["settings"].get(library.NETWORK_URI_SETTING) if shown else None
+        return network.display_name(uri) if uri else (Path(root).name or root)
+
+    def _look_for_files(self) -> None:
+        """Find out which of the shelf's videos' files are there, on a worker
+        thread. One look at a time: asked again meanwhile, it looks once more
+        when it's done."""
+        if self._closed:
+            return
+        if self._look_job is not None:
+            self._look_again = True
+            return
+        self._look_again = False
+        libraries = [
+            (data["settings"].get("library_root"),
+             {video_id: str(video["path"]) for video_id, video in data["videos"].items()})
+            for data in self.shown.libraries
+        ]
+        looked_for = {video_id for _root, videos in libraries for video_id in videos}
+
+        def finished(seen) -> None:
+            self._look_job = None
+            if self._closed:
+                return
+            if seen is not None:
+                changed = (seen.missing != self._presence.missing
+                           or seen.not_connected != self._presence.not_connected)
+                self._presence, self._looked_for = seen, looked_for
+                if seen.not_connected:
+                    if not self._reask_timer.isActive():
+                        self._reask_timer.start()
+                else:
+                    self._reask_timer.stop()
+                if changed:
+                    self.refresh_library(look=False)
+            if self._look_again:
+                self._look_for_files()
+            else:
+                self._resolve_artwork()
+
+        self._look_job = run_job(
+            self,
+            lambda: library.presence(libraries),
+            on_done=finished,
+            on_failed=lambda _message: finished(None),
+            purpose="Which videos' files are there",
+        )
+
+    def _reask_not_connected(self) -> None:
+        """Ask the libraries that aren't connected whether they're back; the
+        files are looked at again if one is."""
+        roots = [root for root in self._presence.not_connected
+                 if root in self.shown.roots()]
+        if not roots:
+            self._reask_timer.stop()
+            return
+        if self._closed or self._reask_job is not None or self._look_job is not None:
+            return
+
+        def answered(back) -> None:
+            self._reask_job = None
+            if back and not self._closed:
+                self._look_for_files()
+
+        self._reask_job = run_job(
+            self,
+            lambda: library.answering(roots),
+            on_done=answered,
+            on_failed=lambda _message: answered([]),
+            purpose="Whether a library not connected is back",
+        )
+
+    def looking_for_files(self) -> bool:
+        """Whether a look at which files are there is under way."""
+        return self._look_job is not None
 
     def _resolve_artwork(self) -> None:
         """Find covers for anything that hasn't been looked at yet.
@@ -1017,7 +1134,11 @@ class MainWindow(QMainWindow):
              None if not fetch or protection.is_private(self._lib(video_id), video)
              else video.get("musicbrainz_release_id"))
             for video_id, video in self.data["videos"].items()
-            if not artwork.is_resolved(video_id)
+            # Only a video whose file has been seen there: one on a share that
+            # has gone would wait at every look, then be marked as having no
+            # cover, and not be looked at again when the share is back.
+            if video_id in self._looked_for and video_id not in self._missing
+            and not artwork.is_resolved(video_id)
         ]
         if not pending or self._artwork_job is not None:
             return
@@ -1052,7 +1173,8 @@ class MainWindow(QMainWindow):
         # Videos that arrived while the job ran - another library ticked -
         # are still waiting for covers. One the job was given and couldn't
         # settle isn't asked about again until something else changes.
-        if any(video_id not in given and not artwork.is_resolved(video_id)
+        if any(video_id not in given and video_id in self._looked_for
+               and video_id not in self._missing and not artwork.is_resolved(video_id)
                for video_id in self.data["videos"]):
             self._resolve_artwork()
 
@@ -1620,6 +1742,17 @@ class MainWindow(QMainWindow):
         video = self.data["videos"].get(video_id)
         if video is None or not 0 <= chapter_index < len(video["chapters"]):
             self.stop_playback()
+            return
+        if video_id in self._missing and not self._presence.connected(video["path"]):
+            root = self._root_of(video_id)
+            self._warn(
+                "Library not connected",
+                f"{self._library_name(root) if root else 'Its library'} isn't connected "
+                "right now: its folder isn't answering - a network share that has dropped, "
+                f"or a drive that isn't plugged in.\n\n{video['path']}\n\n"
+                "Nothing has been lost. Reconnect it, and the library is found again by "
+                "itself within half a minute.",
+            )
             return
         if video_id in self._missing:
             self._warn(
@@ -2750,20 +2883,31 @@ class MainWindow(QMainWindow):
         """List every missing video under the folder it was in."""
         from mediabrowser.gui.dialogs.missing_dialog import MissingDialog
 
-        missing = library.missing_videos(self.data)
+        missing = [video_id for video_id in self.data["videos"] if video_id in self._missing]
         if not missing:
             self._set_status("Nothing is missing.")
             return
-        dialog = MissingDialog(self, library.missing_by_folder(self.data, missing))
+        dialog = MissingDialog(
+            self, library.missing_by_folder(self.data, missing, self._presence)
+        )
         dialog.exec()
         if dialog.remove_requested:
             self.remove_missing_videos()
 
     def remove_missing_videos(self) -> None:
         locked = self.locked_ids()
-        missing = [vid for vid in library.missing_videos(self.data) if vid not in locked]
+        # A video in a library that isn't connected isn't offered: its share
+        # or drive being away says nothing about whether the file is gone.
+        away = [vid for vid in self.data["videos"] if vid in self._missing
+                and not self._presence.connected(self.data["videos"][vid]["path"])]
+        missing = [vid for vid in self.data["videos"]
+                   if vid in self._missing and vid not in locked and vid not in away]
         if not missing:
-            self._set_status("Nothing is missing.")
+            self._set_status(
+                "Nothing to remove: the missing videos are in a library that isn't "
+                "connected. Reconnect it and they're back." if away
+                else "Nothing is missing."
+            )
             return
         names = [self.data["videos"][vid]["display_name"] for vid in missing]
         listed = "\n".join(f"  {name}" for name in names[:12])
@@ -3269,7 +3413,7 @@ class MainWindow(QMainWindow):
 
     def identify_skips(self, include_hidden: bool = False) -> set[str]:
         """Videos a run leaves alone: missing ones, and hidden ones unless asked."""
-        skip = set(library.missing_videos(self.data)) | self.locked_ids()
+        skip = set(self._missing) | self.locked_ids()
         if not include_hidden:
             skip |= self._hidden_ids()
         return skip
@@ -3370,6 +3514,10 @@ class MainWindow(QMainWindow):
         if self._identify_dialog is not None and self._identify_dialog.running():
             # A run finishes the video it's on and stops; what's done is kept.
             self._identify_dialog.stop()
+        # A look at the files still under way is left to finish, unheeded:
+        # one at a share that has gone can't be called off.
+        self._closed = True
+        self._reask_timer.stop()
         # mpv is a separate process: without this it keeps playing after the
         # window that started it has gone.
         self._poll.stop()
