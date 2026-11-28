@@ -1082,10 +1082,10 @@ or use **File → Remove Missing Videos**.
 
 A library whose folder doesn't answer is shown as **Not connected**, in the
 library list, the status bar and on its videos, rather than as lost. Which
-files are there is found out in the background, and each library's own
-folder is asked first, given a few seconds: a share whose server has gone
-can keep every look at it waiting a minute or more, or for good, and the
-window opens and searches without waiting on it. A library not connected is
+files are there is found out in the background, each library's own folder
+first. A share that goes 10 seconds without answering is taken as gone: the
+look at it is ended, and the window opens and searches without waiting on
+it. A library not connected is
 asked again every 30 seconds — a look at its own folder alone — and comes
 back by itself when it answers. Its videos can't be played while it's away,
 aren't offered by Remove Missing Videos, and have no cover looked for.

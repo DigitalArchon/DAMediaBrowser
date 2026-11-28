@@ -1,8 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Digital Archon
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import atexit
 import copy
+import json
 import os
+import selectors
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -593,50 +598,130 @@ def missing_videos(data):
             if not _present(listings, str(video["path"]))]
 
 
-# How long a library's folder may take to answer before it is taken as not
-# connected. A network share whose server has gone takes a minute or more to
-# give up on each look, and one mounted "hard" never does - and a library is
-# hundreds of folders.
-ANSWER_SECONDS = 4.0
+# A share that is there answers a look in a fraction of a second. One that
+# hasn't answered in this long has gone: the look at it is ended, and its
+# library is taken as not connected.
+ANSWER_SECONDS = 10.0
 
-# Folders being looked at, each on a thread of its own: (thread, answer). A
-# look at a share that has gone can't be called off, so the thread is left to
-# it, and the same folder isn't asked again until it answers - anyone asking
-# meanwhile waits for that answer instead.
-_looking: dict[str, tuple[threading.Thread, dict]] = {}
-_looking_lock = threading.Lock()
+# What lists a library's folders: a Python of its own, so that a look at a
+# share that has gone can be ended. A thread waiting on one can't be, and
+# would keep the app from closing. It is handed the folders as JSON, the
+# library's own first, and answers with a line for each: its names, or null
+# if it couldn't be listed. A library whose own folder is empty or can't be
+# listed isn't looked at further.
+_LISTER = """\
+import json, os, sys
+for i, folder in enumerate(json.load(sys.stdin)):
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        names = None
+    print(json.dumps(names), flush=True)
+    if i == 0 and not names:
+        break
+"""
 
-
-def _ask(folder: str) -> tuple[threading.Thread, dict]:
-    """List a folder on a thread of its own, or join the look at it under
-    way; (thread, answer), the answer's "names" set once the thread is done:
-    the folder's names, or None if it couldn't be listed."""
-    with _looking_lock:
-        under_way = _looking.get(folder)
-        if under_way is not None:
-            return under_way
-        answer: dict = {}
-
-        def look():
-            try:
-                answer["names"] = set(os.listdir(folder))
-            except OSError:
-                answer["names"] = None
-            finally:
-                with _looking_lock:
-                    if _looking.get(folder, (None,))[0] is thread:
-                        del _looking[folder]
-
-        thread = threading.Thread(target=look, daemon=True, name="mediabrowser-look")
-        _looking[folder] = (thread, answer)
-    thread.start()
-    return thread, answer
+_listers_lock = threading.Lock()
+# The listers at work, ended if the app closes first.
+_running: set[subprocess.Popen] = set()
+# Listers ended that haven't gone yet, by library. A look waiting on some
+# shares (a FUSE one, as gvfs or sshfs mounts) can't be ended even by a kill
+# until the share answers; that library isn't asked again meanwhile, which
+# would only leave one more lister waiting each time.
+_ended: dict[str, subprocess.Popen] = {}
 
 
-def still_looking(folder) -> bool:
-    """Whether a look at this folder hasn't come back yet."""
-    with _looking_lock:
-        return str(folder) in _looking
+def _end(proc: subprocess.Popen) -> None:
+    """End a lister, not waiting for it to go."""
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+@atexit.register
+def _end_all() -> None:
+    with _listers_lock:
+        for proc in list(_running):
+            _end(proc)
+
+
+def _list(root: str, folders, timeout: float) -> dict | None:
+    """{folder: its names, or None if it couldn't be listed}, for `root` and
+    then `folders`; or None if the library isn't connected: its folder is
+    empty or can't be listed, or it went `timeout` seconds without an answer,
+    when the look is ended."""
+    with _listers_lock:
+        waiting = _ended.get(root)
+        if waiting is not None and waiting.poll() is None:
+            return None
+        _ended.pop(root, None)
+    asked = [root] + [folder for folder in dict.fromkeys(folders) if folder != root]
+    proc = subprocess.Popen(
+        [sys.executable, "-I", "-S", "-X", "utf8", "-c", _LISTER],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        # Nothing of the app's own: not its environment, not its working
+        # folder, which may itself be on the share.
+        env={}, cwd="/")
+    with _listers_lock:
+        _running.add(proc)
+    answers: dict[str, set | None] = {}
+    try:
+        proc.stdin.write(json.dumps(asked).encode())
+        proc.stdin.close()
+        pending = b""
+        with selectors.DefaultSelector() as selector:
+            selector.register(proc.stdout, selectors.EVENT_READ)
+            while len(answers) < len(asked):
+                if not selector.select(timeout):
+                    _end(proc)
+                    with _listers_lock:
+                        _ended[root] = proc
+                    return None
+                chunk = os.read(proc.stdout.fileno(), 1 << 16)
+                if not chunk:
+                    break
+                *lines, pending = (pending + chunk).split(b"\n")
+                for line in lines:
+                    names = json.loads(line)
+                    answers[asked[len(answers)]] = None if names is None else set(names)
+        try:
+            proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            _end(proc)
+    finally:
+        proc.stdout.close()
+        with _listers_lock:
+            _running.discard(proc)
+    # The library's folder empty or not there, or the lister gone before it
+    # answered for every folder: nothing of it is taken as missing for good.
+    if not answers.get(root) or len(answers) < len(asked):
+        return None
+    return answers
+
+
+def _look(asked, timeout: float | None) -> dict:
+    """{root: what _list found} for each (root, folders) of `asked`, all
+    looked at at once."""
+    timeout = ANSWER_SECONDS if timeout is None else timeout
+    found: dict = {}
+    failed: list[BaseException] = []
+
+    def one(root, folders):
+        try:
+            found[root] = _list(root, folders, timeout)
+        except Exception as error:  # noqa: BLE001 - raised again below
+            failed.append(error)
+
+    threads = [threading.Thread(target=one, args=pair, daemon=True,
+                                name="mediabrowser-look") for pair in asked]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if failed:
+        raise failed[0]
+    return found
 
 
 @dataclass(frozen=True)
@@ -661,44 +746,41 @@ class Presence:
         return not any(store.is_under(str(path), root) for root in self.not_connected)
 
 
-def _answers(roots, timeout: float) -> dict:
-    """{root: its names, or None}, each asked at once and given `timeout`
-    seconds between them; a folder that hasn't answered by then is None."""
-    asked = {root: _ask(root) for root in roots}
-    deadline = time.monotonic() + timeout
-    answers = {}
-    for root, (thread, answer) in asked.items():
-        thread.join(max(0.0, deadline - time.monotonic()))
-        answers[root] = answer.get("names") if not thread.is_alive() else None
-    return answers
-
-
-def answering(roots, timeout: float = ANSWER_SECONDS) -> list[str]:
+def answering(roots, timeout: float | None = None) -> list[str]:
     """The libraries of `roots` whose folder answers now - with something in
     it - asking nothing but each folder itself. For a library not connected,
     to find out when it's back."""
-    return [root for root, names in _answers(list(roots), timeout).items() if names]
+    found = _look([(root, []) for root in roots], timeout)
+    return [root for root in roots if found.get(root)]
 
 
-def presence(libraries, timeout: float = ANSWER_SECONDS) -> Presence:
+def presence(libraries, timeout: float | None = None) -> Presence:
     """Look at what's there of `libraries`, [(root, {video_id: path})].
 
-    Each library's own folder is asked first, all of them at once, and given
-    `timeout` seconds to answer: a share that has gone then costs that once,
-    not a wait at every one of its folders. A worker thread's job - even a
-    library that answers is one listing per folder.
+    The libraries are looked at all at once, each by a lister of its own
+    (`_LISTER`), its own folder first: a share that has gone then costs one
+    wait, not one at every one of its folders. A library whose share goes
+    `timeout` seconds (ANSWER_SECONDS) without answering is not connected,
+    and the look at it is ended. A worker thread's job - even a library that
+    answers is one listing per folder.
     """
-    answers = _answers([root for root, videos in libraries if root and videos], timeout)
-    not_connected = [root for root, names in answers.items() if not names]
-    listings: dict[str, set | None] = {
-        root: names for root, names in answers.items() if names}
+    asked = [(root, [os.path.dirname(str(path)) for path in videos.values()])
+             for root, videos in libraries if root and videos]
+    found = _look(asked, timeout)
+    not_connected = [root for root, _folders in asked if found.get(root) is None]
+    listings: dict[str, set | None] = {}
+    for answers in found.values():
+        listings.update(answers or {})
     missing = set()
     for root, videos in libraries:
         if root in not_connected:
             missing.update(videos)
             continue
-        missing.update(video_id for video_id, path in videos.items()
-                       if not _present(listings, str(path)))
+        for video_id, path in videos.items():
+            folder, name = os.path.split(str(path))
+            names = listings.get(folder)
+            if names is None or name not in names:
+                missing.add(video_id)
     return Presence(
         missing=frozenset(missing),
         not_connected=tuple(not_connected),

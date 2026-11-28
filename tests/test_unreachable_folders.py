@@ -3,14 +3,17 @@
 """A library whose folder has gone - a network share whose server is away,
 a mount point with nothing mounted, a drive unplugged.
 
-On a share that has gone, every look at the disk can wait a minute or more,
-or never come back. The window must open, and search, without waiting on
-it: which files are there is found out on a worker thread, a library that
-doesn't answer is asked once rather than at each of its folders, and it is
-said to be not connected rather than its videos lost.
+On a share that has gone, a look at the disk can wait for good. The window
+must open, and search, without waiting on it: which files are there is
+found out by a lister of each library's own, a library that doesn't answer
+is asked once rather than at each of its folders, the look at it is ended
+when it hasn't answered in ANSWER_SECONDS, and the library is said to be not
+connected rather than its videos lost.
 """
 
+import json
 import os
+import signal
 import threading
 import time
 from pathlib import Path
@@ -29,27 +32,68 @@ def _video(path, name):
                  "source": "manual"}]}
 
 
+class Share:
+    """A share that has gone, for the listers: a look at anything under a
+    folder put in `gone` waits as a dead share's does, for good (or `stall`
+    seconds, then answers). What each lister asked is kept, with its pid."""
+
+    def __init__(self, tmp_path):
+        self.control, self.log = tmp_path / "share.json", tmp_path / "asked.log"
+        self.gone: list[str] = []
+        self.stall = 600.0
+        self.write()
+
+    def write(self):
+        self.control.write_text(json.dumps({"gone": self.gone, "stall": self.stall}))
+
+    def lister(self):
+        return f"""\
+import json, os, time
+_control = json.load(open({str(self.control)!r}))
+_real = os.listdir
+def _listdir(path):
+    with open({str(self.log)!r}, "a") as log:
+        log.write(json.dumps([os.getpid(), path]) + "\\n")
+    if any(path == g or path.startswith(g + "/") for g in _control["gone"]):
+        time.sleep(_control["stall"])
+    return _real(path)
+os.listdir = _listdir
+""" + library._LISTER
+
+    def asked(self) -> list[tuple[int, str]]:
+        if not self.log.exists():
+            return []
+        return [tuple(json.loads(line)) for line in self.log.read_text().splitlines()]
+
+    def still_there(self, pid) -> bool:
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except FileNotFoundError:
+            return False
+        return state != "Z"
+
+
 @pytest.fixture
-def share_gone(monkeypatch):
-    """os.listdir that, for anything under the folders put in it, waits as a
-    share whose server has gone does - until released - and then fails. It
-    records which threads asked."""
+def share_gone(tmp_path, monkeypatch):
+    """The listers see `Share`; and nothing in the app's own process may look
+    at the share on the GUI thread."""
+    share = Share(tmp_path)
+    monkeypatch.setattr(library, "_LISTER", share.lister())
     real = os.listdir
-    gone: list[str] = []
-    asked: list[tuple[str, bool]] = []
-    release = threading.Event()
+    on_gui_thread: list[str] = []
 
     def listdir(path="."):
-        path = str(path)
-        if any(store.is_under(path, folder) for folder in gone):
-            asked.append((path, threading.current_thread() is threading.main_thread()))
-            release.wait(3)
-            raise OSError(5, "Input/output error", path)
+        if (any(store.is_under(str(path), g) for g in share.gone)
+                and threading.current_thread() is threading.main_thread()):
+            on_gui_thread.append(str(path))
         return real(path)
 
     monkeypatch.setattr(os, "listdir", listdir)
-    yield gone, asked, release
-    release.set()
+    share.on_gui_thread = on_gui_thread
+    yield share
+    for pid, _path in share.asked():
+        if share.still_there(pid):
+            os.kill(pid, signal.SIGKILL)
 
 
 class TestPresence:
@@ -80,49 +124,79 @@ class TestPresence:
         assert seen.missing == {"moved", "folder"}
         assert seen.gone_folders == {str(root / "Gone")}
 
-    def test_a_share_that_doesnt_answer_is_asked_once_not_at_each_folder(
+    def test_a_share_that_doesnt_answer_is_asked_once_and_the_look_ended(
             self, tmp_path, share_gone):
-        gone, asked, release = share_gone
         root = tmp_path / "Copper Coast"
-        gone.append(str(root))
+        share_gone.gone.append(str(root))
+        share_gone.write()
         videos = {f"v{i}": str(root / f"Show {i}" / "Live.mkv") for i in range(50)}
         start = time.monotonic()
-        seen = library.presence([(str(root), videos)], timeout=0.2)
-        assert time.monotonic() - start < 2
+        seen = library.presence([(str(root), videos)], timeout=1.0)
+        assert 1.0 <= time.monotonic() - start < 3
         assert seen.not_connected == (str(root),)
         assert seen.missing == set(videos)
-        assert [path for path, _main in asked] == [str(root)]
+        [(pid, path)] = share_gone.asked()
+        assert path == str(root)
+        # Ended, not left waiting on the share.
+        deadline = time.monotonic() + 5
+        while share_gone.still_there(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not share_gone.still_there(pid)
 
-        # Asked again while that look still hasn't come back: it isn't asked
-        # again - the look under way is waited for, and still doesn't answer.
-        seen = library.presence([(str(root), videos)], timeout=0.2)
+    def test_a_share_that_stops_answering_partway_is_not_connected(
+            self, tmp_path, share_gone):
+        root = tmp_path / "Copper Coast"
+        here = _video(root / "Live" / "Here.mkv", "Here")
+        share_gone.gone.append(str(root / "Live"))  # the library's own folder answers
+        share_gone.write()
+        seen = library.presence([(str(root), {"a": here["path"]})], timeout=1.0)
         assert seen.not_connected == (str(root),)
-        assert len(asked) == 1
-        assert library.still_looking(root)
-        release.set()
+        assert seen.gone_folders == frozenset()
 
-    def test_a_slow_answer_is_shared_with_whoever_asks_meanwhile(self, tmp_path, monkeypatch):
+    def test_a_share_slow_but_answering_is_waited_for(self, tmp_path, share_gone):
+        # Each answer within the time allowed, though all of them together
+        # take longer: it's there.
         root = tmp_path / "Slow Share"
-        present = _video(root / "Live" / "Here.mkv", "Here")
-        real, calls, go = os.listdir, [], threading.Event()
-
-        def listdir(path="."):
-            if str(path) == str(root):
-                calls.append(path)
-                go.wait(5)
-            return real(path)
-
-        monkeypatch.setattr(os, "listdir", listdir)
-        first = threading.Thread(
-            target=lambda: library.presence([(str(root), {"a": present["path"]})]))
-        first.start()
-        while not calls:
-            time.sleep(0.01)
-        threading.Timer(0.2, go.set).start()
-        seen = library.presence([(str(root), {"a": present["path"]})])
-        first.join()
+        videos = {f"v{i}": _video(root / f"Show {i}" / "Live.mkv", "Live")["path"]
+                  for i in range(4)}
+        share_gone.gone.append(str(root))
+        share_gone.stall = 0.4
+        share_gone.write()
+        seen = library.presence([(str(root), videos)], timeout=1.5)
         assert seen.not_connected == () and seen.missing == frozenset()
-        assert len(calls) == 1
+
+    def test_a_library_whose_look_couldnt_be_ended_isnt_asked_again_meanwhile(
+            self, tmp_path, share_gone, monkeypatch):
+        # A look waiting on a FUSE share outlives even a kill until it
+        # answers: asking again would only leave another lister waiting.
+        root = tmp_path / "Copper Coast"
+        share_gone.gone.append(str(root))
+        share_gone.write()
+        monkeypatch.setattr(library, "_end", lambda proc: None)
+        videos = {"a": str(root / "Live" / "One.mkv")}
+        assert library.presence([(str(root), videos)], timeout=0.5).not_connected
+        start = time.monotonic()
+        assert library.presence([(str(root), videos)], timeout=0.5).not_connected
+        assert library.answering([str(root)], timeout=0.5) == []
+        assert time.monotonic() - start < 0.4
+        [(pid, _path)] = share_gone.asked()
+        os.kill(pid, signal.SIGKILL)
+        deadline = time.monotonic() + 5
+        while library._ended[str(root)].poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        # Gone: the next look is a new one.
+        share_gone.gone.clear()
+        share_gone.write()
+        _video(root / "Live" / "One.mkv", "One")
+        assert library.presence([(str(root), videos)], timeout=5).not_connected == ()
+
+    def test_names_that_arent_utf8_come_back_as_they_are(self, tmp_path):
+        root = tmp_path / "Lantern Field"
+        (root / "Live").mkdir(parents=True)
+        name = os.fsdecode(b"Caf\xe9.mkv")
+        (root / "Live" / name).write_bytes(b"")
+        seen = library.presence([(str(root), {"a": str(root / "Live" / name)})])
+        assert seen.missing == frozenset()
 
     def test_missing_videos_of_a_library_not_connected_are_said_so(self, tmp_path):
         root = tmp_path / "Glass Harbor"
@@ -204,12 +278,11 @@ class TestTheWindow:
         from mediabrowser.core import config
         from mediabrowser.gui.main_window import MainWindow
 
-        gone, asked, release = share_gone
         monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
         monkeypatch.setattr(config, "LIBRARIES_DIR", tmp_path / "data" / "libraries")
         monkeypatch.setattr(config, "ARTWORK_DIR", tmp_path / "data" / "artwork")
         monkeypatch.setattr(config, "APP_SETTINGS_FILE", tmp_path / "data" / "settings.json")
-        monkeypatch.setattr(library, "ANSWER_SECONDS", 0.2)
+        monkeypatch.setattr(library, "ANSWER_SECONDS", 1.0)
         here, away = tmp_path / "Lantern Field", tmp_path / "nas" / "Glass Harbor"
         for root, names in ((here, ["Encore"]), (away, [f"Show {i}" for i in range(30)])):
             data = store.default_library(str(root))
@@ -218,7 +291,8 @@ class TestTheWindow:
         settings = store.load_app_settings()
         settings["shown_libraries"] = [str(away), str(here)]
         store.save_app_settings(settings)
-        gone.append(str(away))
+        share_gone.gone.append(str(away))
+        share_gone.write()
 
         start = time.monotonic()
         window = MainWindow()  # as the app starts: both on show
@@ -229,11 +303,11 @@ class TestTheWindow:
             assert window.list.topLevelItemCount() == 1
             assert _pump(lambda: not window.looking_for_files())
             assert "Glass Harbor isn't connected" in window.status_label.text()
-            assert asked and not any(main for _path, main in asked), asked
+            assert not share_gone.on_gui_thread, share_gone.on_gui_thread
             # The share was asked once, at its own folder: not at each of its videos'.
-            assert {path for path, _main in asked} == {str(away)}
+            assert {path for _pid, path in share_gone.asked()
+                    if store.is_under(path, str(away))} == {str(away)}
         finally:
-            release.set()
             window.close()
 
     def test_a_search_doesnt_look_at_the_files_again(self, shelf):
