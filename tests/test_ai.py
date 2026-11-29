@@ -117,13 +117,14 @@ class TestTheKeyring:
 
     def test_the_environment_key_wins_without_asking_the_keyring(self, data_dir, monkeypatch):
         monkeypatch.setenv(ai.API_KEY_ENV, "env-key")
-        monkeypatch.setattr(creds, "get_secret", lambda name: pytest.fail("keyring asked"))
+        monkeypatch.setattr(creds, "get_secret",
+                            lambda name, unlock=False: pytest.fail("keyring asked"))
         assert ai.load_settings()[ai.SETTING_KEY] == "env-key"
 
     def test_a_locked_keyring_means_no_key(self, data_dir, monkeypatch):
         monkeypatch.delenv(ai.API_KEY_ENV, raising=False)
 
-        def locked(name):
+        def locked(name, unlock=False):
             raise KeyringLocked("dismissed")
 
         monkeypatch.setattr(creds, "get_secret", locked)
@@ -233,10 +234,10 @@ class TestAKeyGoesOnlyWhereItWasEntered:
         self.saved_for(ai.DEFAULT_BASE_URL)
         real = creds.get_secret
 
-        def origin_locked(name):
+        def origin_locked(name, unlock=False):
             if name == ai.KEYRING_ORIGIN_NAME:
                 raise KeyringLocked("dismissed")
-            return real(name)
+            return real(name, unlock)
 
         monkeypatch.setattr(creds, "get_secret", origin_locked)
         settings = ai.load_settings()

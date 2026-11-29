@@ -295,7 +295,7 @@ class ChaptersDialog(QDialog):
         self._result: tuple[str, object] | None = None
 
         # The model's answer, while it is what the table shows.
-        self._ai_settings = ai.load_settings()
+        self._ai_settings = ai.load_settings(unlock=True)
         # Whether this window has asked the AI: from then on, Settings changed here may
         # not move it to a less private model (ai.move_refusal).
         self._asked_ai = False

@@ -120,6 +120,142 @@ def _video(path, name):
                  "source": "manual"}]}
 
 
+class PromptingKeyring(MemoryKeyring):
+    """keyring's Secret Service backend over a collection that is `locked`:
+    any call then raises the desktop's unlock prompt (`prompts`), which stays
+    up, queued behind the others, after the app has given up on it and quit
+    (KDE Wallet, GNOME Keyring), and waits for its password (`answer`).
+    creds._state, standing in for the Locked property, says what `locked` is
+    (the `prompting` fixture): neither prompts."""
+
+    def __init__(self):
+        super().__init__()
+        self.prompts = []
+        self.locked = True
+        self.answer = threading.Event()
+
+    def _unlock(self, what):
+        if self.locked:
+            self.prompts.append(what)
+            self.answer.wait(30)
+            self.locked = False
+
+    def get_password(self, service, username):
+        self._unlock(("get", username))
+        return super().get_password(service, username)
+
+    def set_password(self, service, username, password):
+        self._unlock(("set", username))
+        super().set_password(service, username, password)
+
+
+@pytest.fixture
+def prompting(monkeypatch):
+    monkeypatch.setattr(creds, "ANSWER_SECONDS", 0.3)
+    backend = PromptingKeyring()
+    old = keyring.get_keyring()
+    keyring.set_keyring(backend)
+    monkeypatch.setattr(creds, "_state", lambda b: (creds.LOCKED if b.locked else creds.OPEN)
+                        if b is backend else creds.UNKNOWN)
+    monkeypatch.setattr(creds, "_seen", [creds.UNKNOWN, float("-inf")])
+    yield backend
+    backend.answer.set()
+    deadline = time.monotonic() + 5
+    while creds._current is not None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    keyring.set_keyring(old)
+
+
+class TestALockedKeyring:
+    """Each start's network status read the AI key, each read of a locked KDE
+    Wallet raised its unlock prompt, and each prompt stayed after the app gave
+    up on it 2 seconds later: one after another, a prompt for every start."""
+
+    def test_what_the_app_reads_by_itself_raises_no_prompt(self, prompting, monkeypatch):
+        from mediabrowser.core import reach, setlistfm
+
+        monkeypatch.delenv(ai.API_KEY_ENV, raising=False)
+        monkeypatch.delenv(setlistfm.API_KEY_ENV, raising=False)
+        prompting.store[(creds.SERVICE, ai.KEY_SLOTS[ai.NANOGPT][0])] = "sk-kept"
+        start = time.monotonic()
+        reach.services()                    # the window's network status, at every start
+        settings = ai.load_settings()
+        assert time.monotonic() - start < 0.3, "said at once, not waited for"
+        assert prompting.prompts == [] and settings[ai.SETTING_KEY] == ""
+        assert ai.not_ready(settings) == creds.LOCKED_SAID, "said as locked, not as no key"
+        for call in (lambda: creds.get_secret("x"), lambda: creds.set_secret("x", "y"),
+                     lambda: creds.delete_secret("x")):
+            with pytest.raises(creds.Locked):
+                call()
+        assert creds.backend_error() == creds.LOCKED_SAID and creds.found_locked()
+        assert prompting.prompts == []
+
+    def test_what_the_user_does_asks_it_to_unlock_once(self, prompting, monkeypatch):
+        monkeypatch.delenv(ai.API_KEY_ENV, raising=False)
+        prompting.store[(creds.SERVICE, ai.KEY_SLOTS[ai.NANOGPT][0])] = "sk-kept"
+        settings = ai.load_settings(unlock=True)           # an AI window opened
+        assert prompting.prompts == [("get", ai.KEY_SLOTS[ai.NANOGPT][0])]
+        assert "asks for its password" in ai.not_ready(settings)
+        start = time.monotonic()
+        assert "asks for its password" in ai.not_ready(ai.load_settings(unlock=True))
+        with pytest.raises(creds.Unlocking):
+            ai.store_key("sk-new")                         # Settings' Save
+        assert time.monotonic() - start < 0.3 and len(prompting.prompts) == 1, "never a second"
+        assert "asks for its password" in creds.backend_error()
+        prompting.answer.set()                             # its password given
+        deadline = time.monotonic() + 5
+        while creds._current is not None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ai.load_settings()[ai.SETTING_KEY] == "sk-kept"
+        assert creds.backend_error() is None and not creds.found_locked()
+
+    def test_a_keyring_with_no_collection_yet_holds_nothing_and_isnt_made_to_read(
+            self, prompting, monkeypatch):
+        monkeypatch.setattr(creds, "_state", lambda b: creds.NONE)
+        assert creds.get_secret("x", unlock=True) is None
+        creds.delete_secret("x")
+        with pytest.raises(creds.Locked):
+            creds.set_secret("x", "y")
+        assert prompting.prompts == []
+
+    def test_whether_it_is_locked_is_asked_without_unlocking_it(self, monkeypatch):
+        import secretstorage
+        from keyring.backends import SecretService
+        from secretstorage.exceptions import ItemNotFoundException
+
+        asked = []
+
+        class Bus:
+            def close(self):
+                asked.append("closed")
+
+        class Collection:
+            locked = True
+
+            def __init__(self, bus, path):
+                asked.append(path)
+                if path == "/gone":
+                    raise ItemNotFoundException("No such object")
+
+            def is_locked(self):
+                return Collection.locked
+
+            def unlock(self):
+                raise AssertionError("never asked to unlock")
+
+        monkeypatch.setattr(secretstorage, "dbus_init", Bus)
+        monkeypatch.setattr(secretstorage, "Collection", Collection)
+        backend = SecretService.Keyring()
+        assert creds._state(backend) == creds.LOCKED
+        assert asked == [creds.DEFAULT_COLLECTION, "closed"]
+        Collection.locked = False
+        assert creds._state(backend) == creds.OPEN
+        backend.preferred_collection = "/gone"
+        assert creds._state(backend) == creds.NONE
+        asked.clear()
+        assert creds._state(MemoryKeyring()) == creds.UNKNOWN and asked == []
+
+
 class TestARescanCancelled:
     def test_a_scan_cancelled_saves_nothing_even_at_the_very_end(self, tmp_path):
         from mediabrowser.core import library, store

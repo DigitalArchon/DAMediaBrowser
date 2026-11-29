@@ -41,7 +41,7 @@ class TranslateDialog(QDialog):
         self.setModal(True)
         self.resize(720, 520)
         self._jobs: list = []
-        self._settings = ai.load_settings()
+        self._settings = ai.load_settings(unlock=True)
         # (chapter_index, current title) for every chapter that has one.
         self._titled = [(i, ch["title"]) for i, ch in enumerate(video["chapters"]) if ch["title"]]
         self._translated: list[tuple[str, str | None]] | None = None

@@ -13,12 +13,27 @@ keyring does: the app goes on as if no key were kept. While a call that went
 unanswered is still waiting, the calls after it fail at once rather than
 wait behind it; once the keyring answers (its password given), it is asked
 again as before.
+
+A locked keyring is asked to unlock only for something the user did that
+needs a key (`unlock`: opening Settings or an AI window, saving a key). Its
+unlock prompt is the desktop keyring's, not the app's: it stays up after the
+app has given up on it, and after the app has quit, and each call that asks
+while it's locked queues another - KDE Wallet showed them one after another,
+14 after 12 starts of an app that read its keys as it started. Nor can a
+prompt be taken back: Prompt.Dismiss leaves KDE's dialog up, and closes
+GNOME Keyring 50's by bringing its whole daemon down (seen live, Nov 2026).
+So whether the keyring is locked is found first, without unlocking it (the
+collection's Locked property, which raises no prompt), and a call that may
+not unlock it fails at once (Locked), where until Nov 2026 the window's
+network status raised a prompt at every start. While one prompt waits for
+its password, the calls after it fail at once (Unlocking): never a second.
 """
 
 from __future__ import annotations
 
 import queue
 import threading
+import time
 
 import keyring
 from keyring.errors import PasswordDeleteError
@@ -28,6 +43,10 @@ from . import config
 SERVICE = config.APP_NAME
 
 ANSWER_SECONDS = 2.0
+
+LOCKED_SAID = ("The keyring is locked, so the keys saved in it can't be read until "
+               "it's unlocked. It asks for its password when you open Settings or "
+               "an AI window.")
 
 
 class NotAnswering(Exception):
@@ -39,12 +58,31 @@ class NotAnswering(Exception):
             "waiting for its password.")
 
 
+class Unlocking(NotAnswering):
+    """The keyring is locked, and its prompt for the password, raised by a
+    call that might unlock it, hasn't been answered yet."""
+
+    def __init__(self):
+        Exception.__init__(
+            self, "The keyring is locked and asks for its password. Unlock it, "
+            "then try again.")
+
+
+class Locked(Exception):
+    """The keyring is locked, and nothing the user did needed it unlocked: it
+    wasn't asked to (no prompt), and nothing was read, stored or removed."""
+
+    def __init__(self):
+        super().__init__(LOCKED_SAID)
+
+
 class _Call:
     def __init__(self, fn, args):
         self.fn, self.args = fn, args
         self.done = threading.Event()
         self.value = self.error = None
         self.given_up = False
+        self.unlocking = False  # it found the keyring locked, and asked it to unlock
 
 
 _calls: queue.Queue = queue.Queue()
@@ -77,7 +115,7 @@ def _call(fn, *args):
     call = _Call(fn, args)
     with _lock:
         if _current is not None and _current.given_up:
-            raise NotAnswering()
+            raise _unanswered(_current)
         if _asker is None or not _asker.is_alive():
             _asker = threading.Thread(target=_ask_the_keyring, daemon=True,
                                       name="mediabrowser-keyring")
@@ -87,40 +125,147 @@ def _call(fn, *args):
         with _lock:
             call.given_up = True
         if not call.done.is_set():
-            raise NotAnswering()
+            raise _unanswered(call)
     if call.error is not None:
         raise call.error
     return call.value
 
 
-def backend_error() -> str | None:
-    """What's wrong, in words, when there's no keyring to keep secrets in."""
+def _unanswered(call: _Call) -> NotAnswering:
+    return Unlocking() if call.unlocking else NotAnswering()
+
+
+# What the Secret Service collection the keys are kept in was found to be (_state).
+OPEN, LOCKED, NONE, UNKNOWN = "open", "locked", "none", "unknown"
+DEFAULT_COLLECTION = "/org/freedesktop/secrets/aliases/default"
+# keyring's backends that keep secrets in a Secret Service collection (KWallet's:
+# the same wallet, which KDE's ksecretd serves as one)
+_SECRET_SERVICE = ("keyring.backends.SecretService", "keyring.backends.libsecret",
+                   "keyring.backends.kwallet")
+
+
+def _collection_of(backend) -> str | None:
+    """The Secret Service collection `backend` keeps secrets in (a chain of
+    backends: the first of them that does), or None for one that keeps none
+    there."""
+    for one in getattr(backend, "backends", None) or [backend]:
+        if type(one).__module__ in _SECRET_SERVICE:
+            return getattr(one, "preferred_collection", None) or DEFAULT_COLLECTION
+    return None
+
+
+def _state(backend) -> str:
+    """Whether the collection `backend` keeps secrets in is OPEN or LOCKED, or
+    NONE when there's none (keyring would make one, asking for a password for
+    it), found without unlocking it: its Locked property, which neither KDE
+    Wallet nor GNOME Keyring raises a prompt for. UNKNOWN for a backend that
+    keeps nothing in the Secret Service, or one that can't be asked: its own
+    call says why."""
+    path = _collection_of(backend)
+    if path is None:
+        return UNKNOWN
     try:
-        backend = _call(keyring.get_keyring)
+        import secretstorage
+        from secretstorage.exceptions import ItemNotFoundException
+    except ImportError:
+        return UNKNOWN
+    try:
+        bus = secretstorage.dbus_init()
+    except Exception:  # noqa: BLE001 - no session bus: the backend's call says so
+        return UNKNOWN
+    try:
+        return LOCKED if secretstorage.Collection(bus, path).is_locked() else OPEN
+    except ItemNotFoundException:
+        return NONE
+    except Exception:  # noqa: BLE001 - not answering: the backend's call says so
+        return UNKNOWN
+    finally:
+        bus.close()
+
+
+_seen = [UNKNOWN, float("-inf")]  # what _state last found, and when
+
+
+def _may_ask(unlock: bool, making: bool = False) -> str:
+    """On the keyring's thread, before a call that would unlock a locked
+    keyring: what its collection was found to be. Raises Locked when it is
+    locked (or, `making` an entry, not there yet: making one asks for a
+    password too) and the call may not unlock it; marks the call as unlocking
+    when it may."""
+    state = _state(keyring.get_keyring())
+    _seen[:] = [state, time.monotonic()]
+    if state == LOCKED or (state == NONE and making):
+        if not unlock:
+            raise Locked()
+        with _lock:
+            if _current is not None:
+                _current.unlocking = True
+    return state
+
+
+def _look():
+    """On the keyring's thread: the backend, and whether it is locked."""
+    backend = keyring.get_keyring()
+    if getattr(backend, "priority", 0) < 1:
+        return backend, UNKNOWN
+    state = _state(backend)
+    _seen[:] = [state, time.monotonic()]
+    return backend, state
+
+
+def backend_error() -> str | None:
+    """What's wrong, in words, when there's no keyring to keep secrets in, or
+    it is locked."""
+    try:
+        backend, state = _call(_look)
     except Exception as e:  # noqa: BLE001 - any backend failure is reportable
-        return f"The keyring can't be reached: {e}"
+        return str(e) if isinstance(e, Unlocking) else f"The keyring can't be reached: {e}"
     if getattr(backend, "priority", 0) < 1:
         return (
             "There's no keyring to keep it in. Install and unlock a Secret "
             "Service provider such as GNOME Keyring or KWallet."
         )
-    return None
+    return LOCKED_SAID if state == LOCKED else None
 
 
-def get_secret(name: str) -> str | None:
-    return _call(lambda: keyring.get_password(SERVICE, name))
+def found_locked() -> bool:
+    """Whether the keyring was locked when last looked at, or asks for its
+    password now (asks nothing)."""
+    with _lock:
+        if _current is not None and _current.unlocking:
+            return True
+    return _seen[0] == LOCKED
 
 
-def set_secret(name: str, value: str) -> None:
-    _call(lambda: keyring.set_password(SERVICE, name, value))
+def _get(name: str, unlock: bool) -> str | None:
+    if _may_ask(unlock) == NONE:
+        return None  # nowhere anything is kept yet (none is made to read from)
+    return keyring.get_password(SERVICE, name)
 
 
-def _delete(name: str) -> None:
+def get_secret(name: str, unlock: bool = False) -> str | None:
+    """The secret, or None. Raises Locked when the keyring is locked and
+    `unlock` (something the user did needs it) isn't given."""
+    return _call(_get, name, unlock)
+
+
+def _set(name: str, value: str, unlock: bool) -> None:
+    _may_ask(unlock, making=True)
+    keyring.set_password(SERVICE, name, value)
+
+
+def set_secret(name: str, value: str, unlock: bool = False) -> None:
+    _call(_set, name, value, unlock)
+
+
+def _delete(name: str, unlock: bool) -> None:
+    if _may_ask(unlock) == NONE:
+        return  # nowhere anything is kept yet
     try:
         keyring.delete_password(SERVICE, name)
     except PasswordDeleteError:
         pass
 
 
-def delete_secret(name: str) -> None:
-    _call(_delete, name)
+def delete_secret(name: str, unlock: bool = False) -> None:
+    _call(_delete, name, unlock)

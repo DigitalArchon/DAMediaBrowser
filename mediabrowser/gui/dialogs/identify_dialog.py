@@ -172,7 +172,7 @@ class IdentifyDialog(QDialog):
         self._cancel = threading.Event()
         self._counts = {"done": 0, "better": 0, "same": 0, "error": 0}
         self._ai_used = 0
-        self._ai_settings = ai.load_settings()
+        self._ai_settings = ai.load_settings(unlock=True)
         # Where each service can be reached, as Settings has it: for saying so.
         self._reach = reach.services(ai_settings=self._ai_settings)
         self._build()
@@ -360,7 +360,7 @@ class IdentifyDialog(QDialog):
         the window does, so what was true when it was first opened isn't
         what a run may go by - the AI switched off in Settings since then
         stays off here, and switched on, it's offered."""
-        self._ai_settings = ai.load_settings()
+        self._ai_settings = ai.load_settings(unlock=True)
         self._reach = reach.services(ai_settings=self._ai_settings)
         not_ready = ai.not_ready(self._ai_settings)
         musicbrainz = privacy.allowed(privacy.MUSICBRAINZ)

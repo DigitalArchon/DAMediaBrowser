@@ -81,20 +81,23 @@ class NotConfigured(SetlistError):
 # --- the key ----------------------------------------------------------------------
 
 
-def stored_key() -> str:
+def stored_key(unlock: bool = False) -> str:
+    """The saved key, or "". A locked keyring is asked to unlock only with
+    `unlock`: something the user did that needs it (creds)."""
     try:
-        return creds.get_secret(KEYRING_NAME) or ""
+        return creds.get_secret(KEYRING_NAME, unlock) or ""
     except Exception:  # noqa: BLE001 - keyring locked or unavailable
         return ""
 
 
 def store_key(key: str) -> None:
-    """Keep the key in the keyring, or forget it when empty. Raises when
-    the keyring can't be written."""
+    """Keep the key in the keyring, or forget it when empty (Settings' Save:
+    a locked keyring is asked to unlock). Raises when the keyring can't be
+    written."""
     if key:
-        creds.set_secret(KEYRING_NAME, key)
+        creds.set_secret(KEYRING_NAME, key, unlock=True)
     else:
-        creds.delete_secret(KEYRING_NAME)
+        creds.delete_secret(KEYRING_NAME, unlock=True)
 
 
 def api_key() -> str:

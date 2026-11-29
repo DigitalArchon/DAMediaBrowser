@@ -243,7 +243,7 @@ class SettingsDialog(QDialog):
         agreed = str(self._app_settings.get(ai.SETTING_KEY_IN_CLEAR) or "")
         self._plain_confirmed = [entry for entry in self._plain_at_open if entry[1] == agreed]
         self._plain_allowed: list[tuple[str, str]] = []
-        self._stored_setlist_key = setlistfm.stored_key()
+        self._stored_setlist_key = setlistfm.stored_key(unlock=True)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_privacy_tab(), "Privacy")
@@ -275,18 +275,20 @@ class SettingsDialog(QDialog):
     def _saved_keys(address: str) -> dict:
         """{provider: (its saved key, the server it was entered for, its keyring entry)}
         as the keyring has them: the saved address's provider's as load_settings reads
-        it, each other's at its own preset address."""
+        it, each other's at its own preset address. Settings opened is the user's own
+        doing: a locked keyring is asked to unlock (once: the reads after it fail at
+        once while its prompt is up)."""
         found = {}
         at = ai.provider_of(address)
         for provider in ai.PROVIDERS:
             there = address if provider == at else ai.PROVIDER_ADDRESSES.get(provider, "")
             if there:
-                slot = ai.key_slot(there)
+                slot = ai.key_slot(there, unlock=True)
             else:
-                slot = ai.OTHER if ai.stored_key(ai.OTHER) or not ai.stored_key(ai.NANOGPT) \
-                    else ai.NANOGPT
-            key = ai.stored_key(slot)
-            origin = ai.key_origin(there or address, slot) if key else None
+                slot = ai.OTHER if ai.stored_key(ai.OTHER, unlock=True) \
+                    or not ai.stored_key(ai.NANOGPT, unlock=True) else ai.NANOGPT
+            key = ai.stored_key(slot, unlock=True)
+            origin = ai.key_origin(there or address, slot, unlock=True) if key else None
             found[provider] = (key, origin, slot)
         return found
 

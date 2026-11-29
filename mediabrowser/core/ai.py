@@ -158,6 +158,9 @@ FROM_FORM = "_from_form"        # Settings' own form, which is newer than the fi
 # Given back: why the saved key is not sent to the address in force, when it isn't.
 KEY_ORIGIN = "_key_origin"
 KEY_HELD = "_key_held"
+# Given to settings_from by load_settings: why the keyring's key couldn't be read (it is
+# locked, or asks for its password), said as KEY_HELD is when there's no key to send.
+KEY_UNREAD = "_key_unread"
 # Given to settings_from with the saved key: the keyring entry it came from (KEY_SLOTS).
 KEY_SLOT = "_key_slot"
 # Given back: the provider the address is (provider_of).
@@ -309,6 +312,8 @@ def settings_from(app_settings: dict, form: bool = False) -> dict:
     settings[KEY_ORIGIN] = entered_for if entered_for is not None else origin_of(address)
     if env_key and not on_nanogpt and not settings[SETTING_KEY] and not settings[KEY_HELD]:
         settings[KEY_HELD] = env_key_held(settings[SETTING_BASE_URL])
+    if not settings[SETTING_KEY] and not settings[KEY_HELD] and app_settings.get(KEY_UNREAD):
+        settings[KEY_HELD] = app_settings[KEY_UNREAD]
     # Over plain http to another machine: only once confirmed for that server.
     settings[KEY_IN_CLEAR_HELD] = False
     address = settings[SETTING_BASE_URL]
@@ -523,12 +528,14 @@ def _names_upstreams(settings: dict) -> bool:
     return store.load_app_settings().get(SETTING_NAME_UPSTREAMS) is True
 
 
-def load_settings(app_settings: dict | None = None) -> dict:
+def load_settings(app_settings: dict | None = None, unlock: bool = False) -> dict:
     """The AI settings in force: settings.json's (or the app's settings
     given, already loaded), with the key from the keyring, for the server it
     was entered for (key_origin). A keyring that can't be reached, or stays
     locked, just means no key - the environment's, if it has one, doesn't
-    need it."""
+    need it - and a locked one is said as the reason (KEY_UNREAD). It is
+    asked to unlock (`unlock`) only for something the user did that needs the
+    key: opening an AI window, not the window's network status (creds)."""
     app_settings = store.load_app_settings() if app_settings is None else dict(app_settings)
     address = str(app_settings.get(SETTING_BASE_URL) or DEFAULT_BASE_URL).rstrip("/")
     if os.environ.get(API_KEY_ENV, "").strip() and origin_of(address) == NANOGPT_ORIGIN:
@@ -536,20 +543,29 @@ def load_settings(app_settings: dict | None = None) -> dict:
     else:
         # Another endpoint than Nano-GPT's is never sent the environment's key
         # (settings_from): the saved key, if it was entered for it.
-        slot = key_slot(address)
+        slot = key_slot(address, unlock)
         app_settings[KEY_SLOT] = slot
-        app_settings[SETTING_KEY] = stored_key(slot)
+        app_settings[SETTING_KEY], app_settings[KEY_UNREAD] = _read_key(slot, unlock)
         if app_settings[SETTING_KEY]:
-            app_settings[KEY_ORIGIN] = key_origin(app_settings.get(SETTING_BASE_URL), slot)
+            app_settings[KEY_ORIGIN] = key_origin(app_settings.get(SETTING_BASE_URL), slot, unlock)
     return settings_from(app_settings)
 
 
-def stored_key(slot: str = NANOGPT) -> str:
-    """The key kept for one provider (KEY_SLOTS), or "" for none."""
+def _read_key(slot: str, unlock: bool = False) -> tuple[str, str]:
+    """(the key kept for one provider, or ""; why it couldn't be read, when the
+    keyring is locked or asks for its password, else "")."""
     try:
-        return creds.get_secret(KEY_SLOTS.get(slot, KEY_SLOTS[NANOGPT])[0]) or ""
-    except Exception:  # noqa: BLE001 - keyring locked or unavailable
-        return ""
+        return creds.get_secret(KEY_SLOTS.get(slot, KEY_SLOTS[NANOGPT])[0], unlock) or "", ""
+    except (creds.Locked, creds.NotAnswering) as e:
+        return "", str(e)
+    except Exception:  # noqa: BLE001 - no keyring at all: no key
+        return "", ""
+
+
+def stored_key(slot: str = NANOGPT, unlock: bool = False) -> str:
+    """The key kept for one provider (KEY_SLOTS), or "" for none. A locked
+    keyring is asked to unlock only with `unlock` (creds)."""
+    return _read_key(slot, unlock)[0]
 
 
 def store_key(key: str, address: str = DEFAULT_BASE_URL, slot: str | None = None) -> None:
@@ -558,19 +574,20 @@ def store_key(key: str, address: str = DEFAULT_BASE_URL, slot: str | None = None
     entry of the provider that address is (provider_of), or of `slot`; or forget that
     entry's when empty. Raises when the keyring can't be written."""
     name, origin = KEY_SLOTS[slot or provider_of(address or DEFAULT_BASE_URL)]
+    # Settings' Save: the user's own, so a locked keyring is asked to unlock
     if key:
-        creds.set_secret(name, key)
-        creds.set_secret(origin, origin_of(address or DEFAULT_BASE_URL))
+        creds.set_secret(name, key, unlock=True)
+        creds.set_secret(origin, origin_of(address or DEFAULT_BASE_URL), unlock=True)
     else:
-        creds.delete_secret(name)
-        creds.delete_secret(origin)
+        creds.delete_secret(name, unlock=True)
+        creds.delete_secret(origin, unlock=True)
 
 
 def let_key_go_to(address: str, slot: str = NANOGPT) -> None:
     """Send the saved key to the server of `address` from now on, in place of the one
     it was entered for: the user said yes to it (Settings). The key itself is left as
     it is. Raises when the keyring can't be written."""
-    creds.set_secret(KEY_SLOTS[slot][1], origin_of(address))
+    creds.set_secret(KEY_SLOTS[slot][1], origin_of(address), unlock=True)
 
 
 # --- the provider, read from the address ---------------------------------------
@@ -606,7 +623,7 @@ def key_goes(entered_for: str, address) -> bool:
     return entered_for in services.CHUTES_KEY_ORIGINS and there in services.CHUTES_KEY_ORIGINS
 
 
-def key_slot(address) -> str:
+def key_slot(address, unlock: bool = False) -> str:
     """The keyring entry whose key goes with `address`: its provider's own, or - while
     that is empty - Nano-GPT's, the one entry the app had before there were providers:
     for another endpoint ("Other") always, as before, so that its origin rule holds it
@@ -615,12 +632,12 @@ def key_slot(address) -> str:
     key saved for one of them before keeps working there; a Nano-GPT key is never
     offered to them)."""
     provider = provider_of(address)
-    if provider == NANOGPT or stored_key(provider) or not stored_key(NANOGPT):
+    if provider == NANOGPT or stored_key(provider, unlock) or not stored_key(NANOGPT, unlock):
         return provider
     if provider == OTHER:
         return NANOGPT
     try:
-        legacy = creds.get_secret(KEY_SLOTS[NANOGPT][1]) or ""
+        legacy = creds.get_secret(KEY_SLOTS[NANOGPT][1], unlock) or ""
     except Exception:  # noqa: BLE001 - keyring locked or unavailable
         legacy = ""
     return NANOGPT if legacy and key_goes(legacy, address) else provider
@@ -649,7 +666,7 @@ def shown_origin(origin: str) -> str:
     return origin
 
 
-def key_origin(address=None, slot: str = NANOGPT) -> str:
+def key_origin(address=None, slot: str = NANOGPT, unlock: bool = False) -> str:
     """The server the saved key was entered for (KEYRING_ORIGIN_NAME, or `slot`'s). A key
     saved by a version that kept none takes the server of the address saved beside it
     (`address`, settings.json's, else the default), once and with no question, and is
@@ -657,14 +674,14 @@ def key_origin(address=None, slot: str = NANOGPT) -> str:
     was read): a key whose server isn't known is sent nowhere."""
     entry = KEY_SLOTS[slot][1]
     try:
-        origin = creds.get_secret(entry)
+        origin = creds.get_secret(entry, unlock)
     except Exception:  # noqa: BLE001 - keyring locked or unavailable
         return ""
     if origin:
         return origin
     origin = origin_of(address or DEFAULT_BASE_URL)
     try:
-        creds.set_secret(entry, origin)
+        creds.set_secret(entry, origin, unlock)
     except Exception:  # noqa: BLE001 - kept next time; the address stands for now
         pass
     return origin
