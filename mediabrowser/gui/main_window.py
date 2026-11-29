@@ -80,6 +80,8 @@ SEARCH_DEBOUNCE_MS = 180
 # How often a library that isn't connected is asked whether it's back: one
 # look at its own folder, nothing else of it.
 REASK_SECONDS = 30
+# How long a cancelled scan is given to stop before it is let go of.
+LET_GO_SECONDS = 3
 
 # How often the transport bar asks mpv where it has got to. Fine enough for a
 # seek bar to look live, coarse enough that the round trips cost nothing.
@@ -1386,6 +1388,18 @@ class MainWindow(QMainWindow):
                 self, "No folder chosen", "Choose a library folder to scan first."
             )
             return
+        # A library not connected isn't rescanned with the rest: its folder
+        # didn't answer, and a scan would only wait on it. One added from a
+        # network share is, as that is how it is connected again.
+        away = [] if explicit else [
+            r for r in roots
+            if r in self._presence.not_connected and not library.network_uri_for(r)]
+        roots = [r for r in roots if r not in away]
+        if not roots:
+            self._set_status(
+                f"Not rescanned: {' and '.join(self._library_name(r) for r in away)} "
+                f"{'is' if len(away) == 1 else 'are'}n't connected.", "warning")
+            return
 
         self._scanning = True
         self._scan_cancel = cancel = threading.Event()
@@ -1411,7 +1425,7 @@ class MainWindow(QMainWindow):
                 # device that mounts the share at another path.
                 progress_cb("Looking for this folder's catalog…")
                 found = catalog.find_moved(target, network_uri)
-                if found is not None:
+                if found is not None and not cancel.is_set():
                     progress_cb(f"Carrying over the catalog made at {found.old_root}…")
                     catalog.adopt(found)
                     self._adopted = found
@@ -1426,11 +1440,16 @@ class MainWindow(QMainWindow):
             self,
             work,
             wants_progress=True,
-            on_progress=self._on_scan_progress,
-            on_done=self._on_scan_done,
-            on_failed=self._on_scan_failed,
+            on_progress=self._for_scan(cancel, self._on_scan_progress),
+            on_done=self._for_scan(cancel, self._on_scan_done),
+            on_failed=self._for_scan(cancel, self._on_scan_failed),
         )
         self._jobs.append(thread_job)
+
+    def _for_scan(self, cancel, handler):
+        """`handler`, for the scan that `cancel` belongs to: once that scan has
+        been let go of (_let_scan_go), what it reports is no one's."""
+        return lambda *args: handler(*args) if self._scan_cancel is cancel else None
 
     def _on_scan_progress(self, text: str) -> None:
         if self._scan_cancel is not None and self._scan_cancel.is_set():
@@ -1440,9 +1459,22 @@ class MainWindow(QMainWindow):
     def cancel_scan(self) -> None:
         if not self._scanning or self._scan_cancel is None:
             return
-        self._scan_cancel.set()
+        cancel = self._scan_cancel
+        cancel.set()
         self.cancel_scan_button.setEnabled(False)
         self._set_status("Cancelling…")
+        QTimer.singleShot(int(LET_GO_SECONDS * 1000), lambda: self._let_scan_go(cancel))
+
+    def _let_scan_go(self, cancel) -> None:
+        """A scan cancelled that hasn't stopped: a look at a share that has gone
+        is keeping it waiting, and nothing can call that off. It is left to it,
+        and nothing it finds is kept (library.rescan saves nothing once
+        cancelled); the window is free to scan, add and locate again."""
+        if self._scan_cancel is not cancel:
+            return
+        self._end_scan()
+        self._set_status("Scan cancelled - nothing was changed. Its folder isn't "
+                         "answering: a share or drive that has gone.", "warning")
 
     def _on_scan_done(self, result) -> None:
         explicit, scanned = result
@@ -3275,9 +3307,9 @@ class MainWindow(QMainWindow):
                 root, keep_playlists=not drop_playlists, progress_cb=progress_cb, cancel=cancel
             ),
             wants_progress=True,
-            on_progress=self._on_scan_progress,
-            on_done=self._on_library_reset,
-            on_failed=self._on_scan_failed,
+            on_progress=self._for_scan(cancel, self._on_scan_progress),
+            on_done=self._for_scan(cancel, self._on_library_reset),
+            on_failed=self._for_scan(cancel, self._on_scan_failed),
         ))
 
     def _on_library_reset(self, data: dict) -> None:

@@ -451,6 +451,11 @@ def rescan(root_path, progress_cb=None, force=False, cancel=None, network_uri=No
     data["videos"] = new_videos
     data["settings"]["library_root"] = str(root_path)
     name_single_chapters(data)
+    # A scan cancelled while a look at a share that had gone kept it waiting
+    # is let go of by the window; should the share answer later, what the
+    # scan had then is long out of date, and isn't saved over the library.
+    if cancel is not None and cancel.is_set():
+        raise ScanCancelled()
     store.save_library(data)
     return data
 

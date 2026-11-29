@@ -109,3 +109,97 @@ def _ignore(fn, *args):
         fn(*args)
     except Exception:  # noqa: BLE001
         pass
+
+
+def _video(path, name):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+    return {"type": "file", "path": str(path), "display_name": name, "auto_name": name,
+            "duration": 200.0, "chapters": [
+                {"index": 0, "title": "Opening", "start": 0.0, "end": 200.0,
+                 "source": "manual"}]}
+
+
+class TestARescanCancelled:
+    def test_a_scan_cancelled_saves_nothing_even_at_the_very_end(self, tmp_path):
+        from mediabrowser.core import library, store
+        from mediabrowser.core.scanner import ScanCancelled
+
+        root = tmp_path / "Lantern Field"
+        data = store.default_library(str(root))
+        data["videos"] = {"a": _video(root / "Live" / "One.mkv", "One")}
+        data["videos"]["a"]["display_name"] = "Named here"
+        store.save_library(data)
+        cancel = threading.Event()
+        real_naming = library.name_single_chapters
+
+        def cancelled_meanwhile(data):
+            # Cancelled while the last look at the share kept the scan waiting.
+            real_naming(data)
+            cancel.set()
+
+        def saved(*args, **kwargs):
+            raise AssertionError("saved after a cancel")
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(library, "name_single_chapters", cancelled_meanwhile)
+            mp.setattr(store, "save_library", saved)
+            with pytest.raises(ScanCancelled):
+                library.rescan(str(root), cancel=cancel)
+        assert store.load_library_for_root(str(root))["videos"]["a"]["display_name"] == \
+            "Named here"
+
+    @pytest.fixture
+    def stuck_scan(self, window, tmp_path, monkeypatch):
+        """A library whose rescan waits on a share that has gone: cancel or
+        not, it doesn't come back until `release` is set."""
+        from mediabrowser.core import library, store
+        from mediabrowser.gui import main_window
+
+        root = tmp_path / "nas" / "Glass Harbor"
+        data = store.default_library(str(root))
+        data["videos"] = {"a": _video(root / "Live" / "One.mkv", "One")}
+        store.save_library(data)
+        window.show_libraries([str(root)])
+        release, started = threading.Event(), threading.Event()
+
+        def rescan(root_path, **kwargs):
+            started.set()
+            release.wait(30)
+            return store.load_library_for_root(root_path)
+
+        monkeypatch.setattr(library, "rescan", rescan)
+        monkeypatch.setattr(main_window, "LET_GO_SECONDS", 0.2)
+        yield window, str(root), release, started
+        release.set()
+
+    def test_a_scan_waiting_on_a_share_is_let_go_of_after_cancel(self, stuck_scan):
+        from PySide6.QtWidgets import QApplication
+
+        from tests.test_chapters_dialog import pump
+
+        window, root, release, started = stuck_scan
+        window.rescan()
+        assert started.wait(5)
+        assert window._scanning
+        window.cancel_scan()
+        assert window._scanning      # given a moment to stop by itself
+        assert pump(QApplication.instance(), lambda: not window._scanning, 3)
+        assert window.rescan_action.isEnabled()
+        assert "isn't answering" in window.status_label.text()
+        # Should the share answer after all, what that scan had isn't taken.
+        status = window.status_label.text()
+        release.set()
+        pump(QApplication.instance(), lambda: False, 0.3)
+        assert window.status_label.text() == status
+        assert not window._scanning
+
+    def test_a_library_not_connected_isnt_rescanned_with_the_rest(self, stuck_scan):
+        from mediabrowser.core import library
+
+        window, root, _release, started = stuck_scan
+        window._presence = library.Presence(not_connected=(root,))
+        window.rescan()
+        assert not started.wait(0.3)
+        assert not window._scanning
+        assert "isn't connected" in window.status_label.text()
