@@ -251,3 +251,41 @@ class TestExportAudio:
             assert finished == [QDialog.Rejected] and dialog.written == []
         finally:
             release.set()
+
+
+class TestQuitting:
+    def test_the_app_ends_with_a_pool_still_at_work(self, tmp_path):
+        # A frame grab queued in a pool when the window closes: Python would
+        # wait for it, and every task queued behind it, before the process
+        # ended. The exit handlers still run.
+        import subprocess
+        import sys
+
+        done = tmp_path / "exit-handler-ran"
+        script = f"""
+import atexit, time
+from concurrent.futures import ThreadPoolExecutor
+from mediabrowser.gui import app
+atexit.register(lambda: open({str(done)!r}, "w").close())
+pool = ThreadPoolExecutor(1)
+for _ in range(5):
+    pool.submit(time.sleep, 30)
+raise SystemExit(app._leave(3))
+"""
+        start = time.monotonic()
+        ended = subprocess.run([sys.executable, "-c", script], timeout=60,
+                               cwd=str(__import__("pathlib").Path(__file__).parent.parent))
+        assert time.monotonic() - start < 10
+        assert ended.returncode == 3
+        assert done.exists()
+
+    def test_with_nothing_at_work_it_ends_as_usual(self):
+        import subprocess
+        import sys
+
+        ended = subprocess.run(
+            [sys.executable, "-c",
+             "from mediabrowser.gui import app\nprint(app._leave(0))"],
+            capture_output=True, text=True, timeout=60,
+            cwd=str(__import__("pathlib").Path(__file__).parent.parent))
+        assert ended.stdout.strip() == "0"

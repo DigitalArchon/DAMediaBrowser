@@ -9,8 +9,10 @@ Wayland as well as X11. Modelled on StoryLoom's gui/app.py.
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
 import sys
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -214,7 +216,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"To add Blu-ray support, install it with:\n  {depcheck.install_hint()}",
         )
 
-    return app.exec()
+    return _leave(app.exec())
+
+
+def _leave(code: int) -> int:
+    """Once the window has closed, the app ends. Python would first wait for
+    every worker thread that isn't a daemon - the pools reading video frames,
+    sampling stage light, asking an AI's instances - and each queued task in
+    them: minutes with the window gone, and for good if one waits on a share
+    that has gone. With any of them still at work the process ends here, after
+    the exit handlers have run; what they were doing was for a window that is
+    no longer there. Otherwise it ends as usual."""
+    main = threading.main_thread()
+    if not any(thread.is_alive() and not thread.daemon and thread is not main
+               for thread in threading.enumerate()):
+        return code
+    atexit._run_exitfuncs()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # noqa: BLE001 - closed or gone: nothing to flush
+            pass
+    os._exit(code)
 
 
 if __name__ == "__main__":
