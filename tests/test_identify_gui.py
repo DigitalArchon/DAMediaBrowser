@@ -147,3 +147,38 @@ class TestARun:
         monkeypatch.setattr(d, "running", lambda: True)
         library.rescan()
         assert "running" in library.status_label.text()
+
+
+class TestStoppingARun:
+    def test_a_step_that_wont_end_is_let_go_of(self, app, library, fake, monkeypatch):
+        import threading
+
+        from mediabrowser.gui.dialogs import identify_dialog
+
+        release, started = threading.Event(), threading.Event()
+        heard = []
+
+        def run(videos, options, settings, services, on_outcome=None, **kwargs):
+            started.set()
+            release.wait(30)     # an AI request the server holds open
+            on_outcome("late")
+            return None
+
+        monkeypatch.setattr(autoname, "run", run)
+        monkeypatch.setattr(identify_dialog, "LET_GO_SECONDS", 0.2)
+        monkeypatch.setattr(identify_dialog.IdentifyDialog, "_on_outcome",
+                            lambda self, outcome: heard.append(outcome))
+        d = dialog(library)
+        d.start()
+        try:
+            assert started.wait(5)
+            assert library.identifying()
+            d.stop()
+            assert pump(app, lambda: not library.identifying(), 3)
+            assert d.summary.text().startswith("Stopped:")
+            assert d.start_button.isEnabled()
+            release.set()
+            pump(app, lambda: False, 0.3)
+            assert heard == []          # what it found after it was let go of isn't taken
+        finally:
+            release.set()

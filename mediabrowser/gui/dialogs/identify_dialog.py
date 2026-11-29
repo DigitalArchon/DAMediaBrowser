@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import threading
 
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -116,6 +116,10 @@ def saved_options(ai_configured: bool) -> autoname.Options:
         only_sure=bool(saved.get("only_sure", True)),
         translate=autoname.TRANSLATE in methods,
     )
+
+
+# How long Stop is given to end the step under way before the run is let go of.
+LET_GO_SECONDS = 3
 
 
 class _Runner(QObject):
@@ -505,6 +509,21 @@ class IdentifyDialog(QDialog):
         self._cancel.set()
         self.stop_button.setEnabled(False)
         self.current.setText("Stopping after this step…")
+        runner = self._runner
+        QTimer.singleShot(int(LET_GO_SECONDS * 1000), lambda: self._let_go(runner))
+
+    def _let_go(self, runner) -> None:
+        """Stopped, and the step under way hasn't ended: an AI request the
+        server holds open, a share that has gone. The run is let go of - what
+        it reports from now on isn't applied - and the window is free again."""
+        if runner is None or self._runner is not runner:
+            return
+        for signal in (runner.started_video, runner.outcome, runner.finished, runner.failed):
+            try:
+                signal.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+        self._on_finished(None)
 
     def _on_started(self, n: int, total: int, name: str) -> None:
         self.progress.setValue(n)
