@@ -574,3 +574,52 @@ class TestLocate:
         with pytest.raises(ScanCancelled):
             library.relocate(old, new, cancel)
         assert store.has_library(old) and not store.has_library(new)
+
+
+MOUNTINFO = """\
+22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw
+45 22 0:41 / /mnt/nas rw,relatime shared:30 - cifs //nas/media rw,vers=3.1.1
+46 22 0:42 / /run/user/1000/gvfs rw,nosuid shared:31 - fuse.gvfsd-fuse gvfsd-fuse rw
+47 22 0:43 / /media/usb\\040stick rw shared:32 - fuseblk /dev/sdb1 rw
+48 22 0:44 / /srv/nfs rw shared:33 - nfs4 host:/x rw
+"""
+
+
+class TestStartFolders:
+    def test_which_folders_are_on_a_share(self):
+        from mediabrowser.core import disk
+
+        assert disk.remote("/mnt/nas/Glass Harbor", MOUNTINFO)
+        assert disk.remote("/run/user/1000/gvfs/smb-share:server=nas/x", MOUNTINFO)
+        assert disk.remote("/srv/nfs", MOUNTINFO)
+        assert not disk.remote("/mnt/nasty", MOUNTINFO)
+        assert not disk.remote("/home/me/Music", MOUNTINFO)
+        assert not disk.remote("/media/usb stick/Concerts", MOUNTINFO)
+
+    def test_a_folder_that_answers(self, tmp_path):
+        from mediabrowser.core import disk
+
+        assert disk.ask(tmp_path, 10) == (True, True)
+        assert disk.ask(tmp_path / "x.txt", 10) == (False, True)
+
+    def test_a_folder_that_doesnt_answer_isnt_waited_on(self, tmp_path, monkeypatch):
+        from mediabrowser.core import disk
+
+        monkeypatch.setattr(disk, "_ASK", "import time; time.sleep(60)")
+        start = time.monotonic()
+        assert disk.ask(tmp_path, 0.3) is None
+        assert time.monotonic() - start < 3
+
+    def test_a_dialog_on_a_share_that_has_gone_starts_at_home(self, monkeypatch):
+        from pathlib import Path
+
+        from mediabrowser.core import disk
+
+        monkeypatch.setattr(disk, "remote", lambda path: True)
+        monkeypatch.setattr(disk, "ask", lambda path, timeout: None)
+        assert disk.start_folder("/mnt/nas/Exports") == str(Path.home())
+        monkeypatch.setattr(disk, "ask", lambda path, timeout: (True, True))
+        assert disk.start_folder("/mnt/nas/Exports") == "/mnt/nas/Exports"
+        monkeypatch.setattr(disk, "remote",
+                            lambda path: pytest.fail("a local folder isn't asked"))
+        assert disk.start_folder("") == ""

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mediabrowser.core import chapter_export, store
+from mediabrowser.core import chapter_export, disk, store
 from mediabrowser.gui import file_dialogs, plain
 
 # Where exports went last, so the next starts there. An app setting.
@@ -21,10 +21,10 @@ CHAPTER_FORMAT_SETTING = "chapter_export_format"
 
 
 def last_folder() -> Path:
+    """Where the last export went, if it answers: it may be on a share that
+    has gone (disk.start_folder)."""
     saved = store.load_app_settings().get(EXPORT_FOLDER_SETTING)
-    if saved and Path(saved).is_dir():
-        return Path(saved)
-    return Path.home()
+    return Path(disk.start_folder(saved)) if saved else Path.home()
 
 
 def remember_folder(folder) -> None:

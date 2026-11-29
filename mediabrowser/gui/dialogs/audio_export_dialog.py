@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from mediabrowser.core import artwork, audio_export, store, utils
+from mediabrowser.core import artwork, audio_export, disk, store, utils
 from mediabrowser.gui import exports, file_dialogs, plain
 from mediabrowser.gui.worker import run_job
 
@@ -56,8 +56,10 @@ NOTE = (
 
 
 def default_folder() -> Path:
+    """The folder songs went to last - not looked at here, as it may be on a
+    share that has gone: an export there says so when it can't write."""
     saved = store.load_app_settings().get(FOLDER_SETTING)
-    if saved and Path(saved).is_dir():
+    if saved:
         return Path(saved)
     music = QStandardPaths.writableLocation(QStandardPaths.MusicLocation)
     if music and Path(music).is_dir():
@@ -173,7 +175,8 @@ class AudioExportDialog(QDialog):
         return audio_export.FLAC if self.flac_radio.isChecked() else audio_export.OPUS
 
     def _choose_folder(self) -> None:
-        folder = file_dialogs.existing_directory(self, "Save the Songs To", self.folder.text())
+        folder = file_dialogs.existing_directory(
+            self, "Save the Songs To", disk.start_folder(self.folder.text()))
         if folder:
             self.folder.setText(folder)
 
