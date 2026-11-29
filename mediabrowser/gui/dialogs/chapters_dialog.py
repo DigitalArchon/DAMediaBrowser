@@ -1625,7 +1625,9 @@ class ChaptersDialog(QDialog):
         self.progress.setValue(0)
         self.progress.show()
         video = self.video
-        cancel = self._menu_cancel = threading.Event()
+        # Stop's, and closing's: a request of it still out is listed as stopped
+        # at once (outbound.Stop).
+        cancel = self._menu_cancel = outbound.Stop()
 
         def work(progress_cb):
             return menu_chapters.read(
@@ -1725,7 +1727,7 @@ class ChaptersDialog(QDialog):
         self.progress.show()
         self._asked_ai = True
         # The ask's own: Stop, or closing, keeps what hasn't gone from going.
-        cancel = self._menu_cancel = threading.Event()
+        cancel = self._menu_cancel = outbound.Stop()
         unless_stopped = self._unless_menu_stopped(cancel)
         self._menu_job = run_job(
             self,

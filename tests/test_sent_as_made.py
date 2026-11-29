@@ -328,3 +328,37 @@ def endpoint(monkeypatch):
 
     monkeypatch.setattr(netguard, "_transport", transport)
     return sent
+
+
+class TestReadTheMenuStop:
+    def test_stop_lists_the_menus_request_out_as_stopped_at_once(
+            self, app, window, tmp_path, measured, no_searching, held, monkeypatch):
+        from mediabrowser.core import menu_chapters
+        from tests.test_chapters_dialog import dialog_for, file_video, pump
+
+        monkeypatch.setenv(ai.API_KEY_ENV, "test-key")
+        disc = menu_chapters.DiscMenu(
+            pages=[menu_chapters.MenuPage("00006.m2ts", False, 0, b"\xff\xd8page")],
+            buttons=[menu_chapters.ChapterButton(i, 0, None, b"\xff\xd8button")
+                     for i in range(2)])
+        monkeypatch.setattr(menu_chapters, "read", lambda video, progress_cb=None,
+                            cancel=None: disc)
+        net = held({"id": "c1", "choices": [{"message": {"content": json.dumps(
+            {"buttons": [{"button": 1, "title": "Lantern Song"}]})}}]})
+        dialog = dialog_for(window, file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0),
+                                               kind="bluray"))
+        try:
+            dialog.read_menu()
+            assert pump(app, net.arrived.is_set)
+            (going,) = outbound.entries()
+            assert going.outcome == outbound.WAITING
+            dialog.stop_menu()
+            (stopped,) = outbound.entries()
+            assert stopped.outcome == outbound.STOPPED
+            net.go.set()
+            pump(app, lambda: False, 0.5)
+            (late,) = outbound.entries()
+            assert late.outcome == outbound.STOPPED and dialog._menu_result is None
+        finally:
+            net.go.set()
+            dialog.reject()
