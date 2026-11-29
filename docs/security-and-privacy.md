@@ -2,7 +2,7 @@
 
 How DA Media Browser handles your security and privacy: what leaves your computer,
 where it goes and when, what is kept on it, and what the app cannot protect you from.
-It describes the app as of 0.25.0. The [README](../README.md) says how to use each
+It describes the app as of 0.26.0. The [README](../README.md) says how to use each
 part; this document explains what each part does with your data, and points to the
 README for the details.
 
@@ -153,7 +153,9 @@ not. The status bar's right-hand corner says where things can go now (see
   or KWallet), under `da-media-browser`, never in a file. `NANOGPT_API_KEY` and
   `SETLISTFM_API_KEY` in the environment take their place. A key an older version left in
   `settings.json` is never read back, and goes the next time settings are saved. With no
-  keyring, Settings says so, and the environment's key is the only one there is.
+  keyring, Settings says so, and the environment's key is the only one there is. A
+  keyring that hasn't answered in 2 seconds (locked, its password prompt unanswered) counts
+  as none until it does: no key is read from it, and Settings says a key couldn't be kept.
   `NANOGPT_API_KEY` is Nano-GPT's: it goes only to `https://nano-gpt.com`, and an AI
   endpoint elsewhere is sent the key saved for it instead, or none. `SETLISTFM_API_KEY`
   goes to setlist.fm alone, whose address is the app's own.
