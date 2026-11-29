@@ -248,6 +248,22 @@ class TestRunning:
         assert result.notes.endswith("check chapter 1")
         assert [c["title"] for c in result.chapters] == ["A"]
 
+    def test_a_refused_search_isnt_asked_again_once_stopped(self):
+        import threading
+
+        s = ai_chapters.Situation(video(), chapters([0.0], 600.0), ai_chapters.NAME,
+                                  frames_per_chapter=0)
+        cancel, asked = threading.Event(), []
+
+        def chat(messages, given, **kwargs):
+            asked.append(given[ai.SETTING_SEARCH])
+            cancel.set()        # Stop, pressed while the first answer was on its way
+            raise ai.SearchUnavailable("not compatible with Zero Data Retention")
+
+        with pytest.raises(frames.Cancelled):
+            ai_chapters.run(s, settings(), cancel=cancel, grab=lambda *a, **k: {}, chat=chat)
+        assert asked == ["kagi"], "LinkUp isn't asked after Stop"
+
     def test_cancelling_stops_before_asking(self):
         import threading
 

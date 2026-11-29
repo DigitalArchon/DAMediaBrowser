@@ -240,6 +240,29 @@ class SearchUnavailable(AIError):
     allows only LinkUp when Zero Data Retention is switched on."""
 
 
+class Stopped(AIError):
+    """Stop was pressed while the request was being got ready (its enclave
+    attested, above all): it was never sent. Or while its answer was on its way:
+    nothing more is asked."""
+
+
+# What Was Sent's word for a request Stop kept from going.
+STOPPED = "Stopped before it was sent: nothing of it went."
+
+
+def _unless_stopped(cancel, service: str, url: str, what: str, protection: str,
+                    text: str) -> None:
+    """Stop, pressed while this request was being got ready - Privacy Mode attests
+    its enclave first, which takes seconds - stops it here, the last moment before
+    it would go: nothing of it is sent, and What Was Sent says so. Until 2026-11-29
+    a Stop pressed then said "nothing was applied" in Detect Chapters, and the frames
+    and the prompt went all the same once the attestation was done."""
+    if cancel is not None and cancel.is_set():
+        outbound.record(service, url, what, protection, "Not sent", outbound.REFUSED,
+                        STOPPED, text)
+        raise Stopped(STOPPED)
+
+
 def key_in_clear_held(address: str) -> str:
     """Why the saved key is not sent to `address`: plain http to another machine, not
     confirmed for it (SETTING_KEY_IN_CLEAR)."""
@@ -1241,7 +1264,7 @@ def _tightened(settings: dict) -> str:
 
 def chat(messages, settings: dict, *, json_reply: bool = True, online: bool = False,
          max_tokens: int = MAX_REPLY_TOKENS, temperature: float = 0.0,
-         reasoning: str = REASONING_EFFORT) -> str:
+         reasoning: str = REASONING_EFFORT, cancel=None) -> str:
     """One chat completion; returns the assistant's text.
 
     `messages` is the OpenAI shape: [{"role", "content"}], content a string
@@ -1251,6 +1274,10 @@ def chat(messages, settings: dict, *, json_reply: bool = True, online: bool = Fa
     between guessing a show's setlist and reading it off setlist.fm - but
     never in Privacy Mode, where it goes only to the operation's private
     model, attested first (_private_chat).
+
+    `cancel` (a threading.Event), once set - Detect Chapters' Stop - keeps the
+    request from going if it hasn't yet: Stopped (_unless_stopped). One already
+    sent is let go of by its caller.
     """
     if not is_configured(settings):
         raise NotConfigured(not_ready(settings))
@@ -1280,7 +1307,7 @@ def chat(messages, settings: dict, *, json_reply: bool = True, online: bool = Fa
                             "Not sent", outbound.REFUSED, blind, text)
             raise Refused(blind)
     if session is not None:
-        return _private_chat(body, messages, session, settings)
+        return _private_chat(body, messages, session, settings, cancel=cancel)
     if private_ai.sealed_only(body["model"]):
         raise Refused(f"Nothing was sent. {_sealed_only_message(body['model'])}")
     # When in doubt, sealed: whatever the settings say, a sealed host or one of Chutes'
@@ -1290,7 +1317,7 @@ def chat(messages, settings: dict, *, json_reply: bool = True, online: bool = Fa
     if refused:
         raise Refused(refused)
     if protocol_of(settings[SETTING_BASE_URL]) == "anthropic":
-        return _anthropic_chat(body, messages, settings)
+        return _anthropic_chat(body, messages, settings, cancel=cancel)
     if provider_of(settings[SETTING_BASE_URL]) == CHUTES:
         from . import chutes
         # Chutes' models run on vLLM, which takes no reasoning effort: their chat
@@ -1302,6 +1329,7 @@ def chat(messages, settings: dict, *, json_reply: bool = True, online: bool = Fa
     url = f"{settings[SETTING_BASE_URL]}/chat/completions"
     where, protection = destination(settings, online)
     what = _what(text, pictures, body["model"])
+    _unless_stopped(cancel, _service(url), url, what, protection, text)
     try:
         reply = _request(url, settings[SETTING_KEY], body)
         answer = reply_text(reply)
@@ -1317,7 +1345,7 @@ def chat(messages, settings: dict, *, json_reply: bool = True, online: bool = Fa
     return answer
 
 
-def _anthropic_chat(body: dict, messages, settings: dict) -> str:
+def _anthropic_chat(body: dict, messages, settings: dict, cancel=None) -> str:
     """One request to an endpoint that speaks Anthropic's Messages API - Anthropic's own,
     or Chutes' proxy of it - natively (anthropic.py): the key as Anthropic takes it, the
     request streamed and its reply read as OpenAI's, through netguard. Anthropic has no
@@ -1332,6 +1360,7 @@ def _anthropic_chat(body: dict, messages, settings: dict) -> str:
                "temperature": body.get("temperature")}
     if body.get("reasoning_effort"):
         payload["reasoning"] = {"effort": body["reasoning_effort"]}
+    _unless_stopped(cancel, service, url, what, protection, text)
     try:
         client = anthropic.AnthropicClient(url, settings[SETTING_KEY], session=netguard.Session(),
                                            request_timeout=TIMEOUT_SECONDS)
@@ -1472,11 +1501,12 @@ def _checked_with(session) -> str:
 
 
 def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
-                  settings: dict | None = None) -> str:
+                  settings: dict | None = None, cancel=None) -> str:
     """One request in Privacy Mode. In order, each step before anything
     reaches the model:
 
       - the enclave is attested (PrivacySession.ensure), or nothing is sent;
+      - Stop, if pressed meanwhile, ends it there: nothing is sent (Stopped);
       - a private/ model's body is sealed to that enclave's key (sealed.py)
         and never goes anywhere unsealed; a TEE/ model's goes to the
         endpoint the session was made with, never to another.
@@ -1520,6 +1550,9 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
         outbound.record(service, session.api_url, what, protection, f"Sends it {where}",
                         outbound.REFUSED, str(exc), text)
         raise Refused(str(exc)) from exc
+    # The attestation takes seconds (Sigstore, the enclave, its GPUs): a Stop
+    # pressed meanwhile is for this request.
+    _unless_stopped(cancel, service, session.api_url, what, protection, text)
     body = dict(body, model=model)
     checked = []            # a TEE reply's check, once it has one (_how)
     # This request's own receipt, not the session's newest: a request stopped part way
@@ -1711,22 +1744,26 @@ def reply_text(reply) -> str:
     return content
 
 
-def chat_json(messages, settings: dict, **kwargs) -> dict:
+def chat_json(messages, settings: dict, *, cancel=None, **kwargs) -> dict:
     """chat(), parsed as a JSON object - asking once more, with what was
     wrong, if it isn't one. Claude has no JSON mode of its own, and a song
     title with a quote in it ("Road of Resistance" in quotes, say) now and
-    then comes back unescaped."""
-    text = chat(messages, settings, **kwargs)
+    then comes back unescaped. Never once `cancel` is set: an answer that came
+    after Stop isn't used, not even to ask again (Stopped)."""
+    text = chat(messages, settings, cancel=cancel, **kwargs)
     try:
         return parse_json_reply(text)
     except AIError as exc:
+        if cancel is not None and cancel.is_set():
+            raise Stopped("Stopped: its answer isn't used, and nothing more is asked") \
+                from exc
         retry = [*_without_frames(messages), {"role": "assistant", "content": text},
                  {"role": "user", "content": (
                      f"That isn't valid JSON ({exc}). Send the same answer again as one "
                      "valid JSON object, escaping any double quotes inside strings, and "
                      "nothing else."
                  )}]
-        return parse_json_reply(chat(retry, settings, **kwargs))
+        return parse_json_reply(chat(retry, settings, cancel=cancel, **kwargs))
 
 
 def parse_json_reply(text: str) -> dict:

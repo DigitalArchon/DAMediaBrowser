@@ -1546,8 +1546,10 @@ class ChaptersDialog(QDialog):
 
     def stop_ai(self) -> None:
         """Stop asking the model. What it is doing is called off where it can be
-        (frames still to take); a request already sent is let go of, and its
-        answer, if one comes, is thrown away."""
+        (frames still to take, a request still waiting on its enclave's
+        attestation: ai.Stopped, nothing of it sent); a request already sent is
+        let go of, and its answer, if one comes, is thrown away - not even
+        asked about again."""
         if self._ai_job is None and not self._ai_waiting:
             return
         if self._ai_cancel is not None:

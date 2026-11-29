@@ -532,7 +532,10 @@ over plain http to another machine on your network, Settings asks too.
 Nothing is sent until you press Ask AI, and nothing
 is applied until Apply. Ask AI says, before you press it, what it will
 send and where to: through Nano-GPT to the model's maker, who can both
-read it — or in Privacy Mode, sealed to an attested enclave.
+read it — or in Privacy Mode, sealed to an attested enclave. **Stop**
+sends nothing more: a request still waiting on Privacy Mode's attestation
+isn't sent at all, and an answer that comes after Stop isn't used, not
+even to ask again.
 
 **Manual Edit** (`Ctrl+Shift+K`, or the button under the chapter list)
 is for doing it all by hand — no AI account needed, and the way to name
@@ -1136,7 +1139,7 @@ not bundled: they are the system's own.
 ## Development
 
 ```
-.venv/bin/python -m pytest      # 1,794 tests; Qt runs offscreen, no display needed
+.venv/bin/python -m pytest      # 1,799 tests; Qt runs offscreen, no display needed
 .venv/bin/ruff check .
 ```
 

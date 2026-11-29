@@ -567,12 +567,22 @@ def parse_reply(text, situation: Situation, frames_sent: int = 0,
 FRAMES_PROGRESS = 80
 
 
-def _ask(chat, messages, settings, **kwargs):
-    """The real chat is asked for JSON with one retry (ai.chat_json); a
-    stand-in's text is passed on as it is."""
+def _ask(chat, messages, settings, cancel=None, **kwargs):
+    """The real chat is asked for JSON with one retry (ai.chat_json), and sends
+    nothing once `cancel` is set (ai.Stopped, raised here as the frames' Cancelled,
+    as a Stop before the frames are taken is); a stand-in's text is passed on as
+    it is."""
     if chat is ai.chat:
-        return ai.chat_json(messages, settings, **kwargs)
+        try:
+            return ai.chat_json(messages, settings, cancel=cancel, **kwargs)
+        except ai.Stopped:
+            raise frames.Cancelled("cancelled") from None
     return chat(messages, settings, **kwargs)
+
+
+def _unless_stopped(cancel) -> None:
+    if cancel is not None and cancel.is_set():
+        raise frames.Cancelled("cancelled")
 
 
 def run(situation: Situation, settings: dict, progress_cb=None, cancel=None,
@@ -585,20 +595,21 @@ def run(situation: Situation, settings: dict, progress_cb=None, cancel=None,
         progress_cb=(lambda p: progress_cb(p * FRAMES_PROGRESS // 100)) if progress_cb else None,
         cancel=cancel,
     ) if plan else {}
-    if cancel is not None and cancel.is_set():
-        raise frames.Cancelled("cancelled")
+    _unless_stopped(cancel)
     if progress_cb:
         progress_cb(FRAMES_PROGRESS)
     messages = build_messages(situation, grabbed)
     fallback = ""
     try:
-        text = _ask(chat, messages, settings, online=situation.online)
+        text = _ask(chat, messages, settings, cancel, online=situation.online)
     except ai.SearchUnavailable:
+        # Not asked again once Stop is pressed: the answer came after it.
+        _unless_stopped(cancel)
         # Nano-GPT allows only LinkUp with Zero Data Retention on; the
         # search still happens, with it.
         wanted = ai.SEARCH_PROVIDERS.get(settings.get(ai.SETTING_SEARCH), "that search")
         settings = ai.with_search(settings, "linkup")
-        text = _ask(chat, messages, settings, online=True)
+        text = _ask(chat, messages, settings, cancel, online=True)
         fallback = (
             f"{wanted} isn't allowed on this Nano-GPT account (Zero Data Retention is "
             "on), so LinkUp searched instead."

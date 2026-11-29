@@ -1860,3 +1860,82 @@ class TestNothingWaitsForGood:
         for _ in range(private_ai.RECEIPTS_KEPT + 10):
             session.check_reply("chatcmpl-1")
         assert len(session._receipts) == private_ai.RECEIPTS_KEPT
+
+
+class TestStopBeforeItGoes:
+    """Detect Chapters' Stop keeps a request that hasn't gone from going, and an
+    answer that came after it from being used, even to ask again. Live, 2026-11-29:
+    Stop pressed while Privacy Mode attested the enclave said "nothing was
+    applied", and 4 s later the frames and the prompt went all the same."""
+
+    def situation(self):
+        from mediabrowser.core import ai_chapters
+        video = {"type": "file", "duration": 600.0, "playlist": None,
+                 "path": "/lib/Glass Harbor/Glass Harbor - Live at Lantern Quay.mkv",
+                 "display_name": "Glass Harbor - Live at Lantern Quay"}
+        chapters = [{"index": i, "start": s, "end": s + 300.0, "title": None,
+                     "source": "auto-numbered"} for i, s in enumerate((0.0, 300.0))]
+        return ai_chapters.Situation(video, chapters, ai_chapters.NAME,
+                                     frames_per_chapter=0, online=False)
+
+    def run(self, ai_chapters, settings, cancel):
+        """What the run ended with: what it raised, or what it returned."""
+        try:
+            return ai_chapters.run(self.situation(), settings, cancel=cancel)
+        except Exception as exc:  # noqa: BLE001 - looked at by the test
+            return exc
+
+    def test_stop_while_the_enclave_is_attested_sends_nothing(self, endpoint):
+        import threading
+
+        from mediabrowser.core import ai_chapters, frames
+
+        cancel = threading.Event()
+
+        class StoppedWhileAttesting(FakeSealed):
+            def attest(self, model):
+                cancel.set()            # Stop, pressed while this goes on
+                return super().attest(model)
+
+        fake = StoppedWhileAttesting()
+        settings = private_settings(model=SEALED_MODEL, sealed_client=fake)
+        outcome = self.run(ai_chapters, settings, cancel)
+        assert fake.attested == 1 and fake.sealed == [], "nothing was sealed and sent"
+        assert isinstance(outcome, frames.Cancelled), outcome
+        assert endpoint == []
+        entry = outbound.entries()[-1]
+        assert (entry.outcome, entry.how, entry.detail) == (
+            outbound.REFUSED, "Not sent", ai.STOPPED)
+        assert entry.protection == outbound.SEALED
+
+    def test_stop_before_a_plain_request_goes_sends_nothing(self, endpoint):
+        import threading
+
+        cancel = threading.Event()
+        cancel.set()
+        settings = ai.settings_from({privacy.AI: True, ai.SETTING_KEY: "sk-1"})
+        with pytest.raises(ai.Stopped):
+            ai.chat([{"role": "user", "content": "name these"}], settings, cancel=cancel)
+        assert endpoint == []
+        entry = outbound.entries()[-1]
+        assert (entry.outcome, entry.how, entry.detail) == (
+            outbound.REFUSED, "Not sent", ai.STOPPED)
+
+    def test_an_answer_that_came_after_stop_isnt_asked_about_again(self, monkeypatch):
+        import threading
+
+        from mediabrowser.core import ai_chapters, frames
+
+        cancel, sent = threading.Event(), []
+
+        def transport(request, timeout):
+            sent.append(_sent(request))
+            cancel.set()                # Stop, pressed while the answer was on its way
+            return Reply({"id": "chatcmpl-7",
+                          "choices": [{"message": {"content": "Opening, then Lantern"}}]})
+
+        monkeypatch.setattr(netguard, "_transport", transport)
+        settings = ai.settings_from({privacy.AI: True, ai.SETTING_KEY: "sk-1"})
+        outcome = self.run(ai_chapters, settings, cancel)
+        assert len(sent) == 1, "the answer that isn't JSON isn't sent back to be fixed"
+        assert isinstance(outcome, frames.Cancelled), outcome
