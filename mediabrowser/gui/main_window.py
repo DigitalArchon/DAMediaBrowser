@@ -2824,8 +2824,10 @@ class MainWindow(QMainWindow):
         from mediabrowser.core import ai
         from mediabrowser.gui.dialogs.identify_dialog import saved_options
 
-        settings = ai.load_settings(unlock=True)
-        options = saved_options(ai.is_configured(settings))
+        # No keyring prompt here: with it locked and the AI among the methods,
+        # identify_video asks it to unlock first (unlock.py).
+        settings = ai.load_settings()
+        options = saved_options(ai.is_configured(settings) or ai.key_locked(settings))
         video = self.data["videos"][video_id]
         return options, settings, protection.is_private(self._lib(video_id), video)
 
@@ -2842,6 +2844,24 @@ class MainWindow(QMainWindow):
         if methods & set(autoname.AI_METHODS):
             asks.append("the AI")
         return asks
+
+    def _unlock_for_identify(self) -> None:
+        """Identify pressed with the AI among its methods and the keyring locked:
+        its password asked for now, once, and Identify pressed again once it's given."""
+        from mediabrowser.core import creds
+        from mediabrowser.gui import unlock
+
+        if getattr(self, "_unlocker", None) is None:
+            self._unlocker = unlock.Unlocker(self)
+            self._unlocker.answered.connect(lambda unlocked: self._set_status(
+                unlock.unlocked("Identify") if unlocked else unlock.stayed_locked("Identify"),
+                "" if unlocked else "warning"))
+        state = self._unlocker.ask()
+        if state == creds.OPEN_ALREADY:
+            self._set_status(unlock.unlocked("Identify"))
+        else:
+            self._set_status(unlock.asked("Identify") if state == creds.ASKED
+                             else unlock.waiting("Identify"), "warning")
 
     def identify_video(self, video_id: str) -> None:
         """Identify one video in the background, with the choices Identify
@@ -2866,6 +2886,11 @@ class MainWindow(QMainWindow):
         mb_format = store.load_app_settings().get("musicbrainz_format", "xml")
         snapshot = dict(video, chapters=[dict(c) for c in video["chapters"]])
         uses_ai = not private and bool(set(options.methods) & set(autoname.AI_METHODS))
+        from mediabrowser.core import ai
+
+        if uses_ai and ai.key_locked(settings):
+            self._unlock_for_identify()
+            return
         # One video never gets a whole run's worth of AI requests.
         budget = autoname.Budget(
             min(options.ai_budget, autoname.ONE_VIDEO_AI_BUDGET) if uses_ai else 0

@@ -133,11 +133,15 @@ class PromptingKeyring(MemoryKeyring):
         self.prompts = []
         self.locked = True
         self.answer = threading.Event()
+        self.cancel = False         # the prompt answered with Cancel: it stays locked
 
     def _unlock(self, what):
         if self.locked:
             self.prompts.append(what)
             self.answer.wait(30)
+            if self.cancel:
+                from keyring.errors import KeyringLocked
+                raise KeyringLocked("Failed to unlock the collection!")
             self.locked = False
 
     def get_password(self, service, username):

@@ -526,7 +526,11 @@ paste an API key on the *AI* tab and pick a model
 Opus is more careful and several times the price). A concert's chapters
 cost a few cents. The key is kept in the system keyring (GNOME Keyring,
 KWallet), never in a file; without one, set `NANOGPT_API_KEY` in the
-environment instead (it goes to Nano-GPT's own server alone). The key goes
+environment instead (it goes to Nano-GPT's own server alone). A locked
+keyring is asked for its password only when you need the key: **Unlock…**
+in Settings → AI, or a button that sends to the AI (Ask AI, Read the Menu,
+Just Figure It Out, Romanise, Identify's Start). Opening a window never
+asks, and with the AI switched off the key isn't read at all. The key goes
 only to the server it was entered for: change the endpoint and Settings asks
 once, remembering a No (**Ask again…** asks once more); and before it goes
 over plain http to another machine on your network, Settings asks too.
@@ -1142,7 +1146,7 @@ not bundled: they are the system's own.
 ## Development
 
 ```
-.venv/bin/python -m pytest      # 1,826 tests; Qt runs offscreen, no display needed
+.venv/bin/python -m pytest      # 1,838 tests; Qt runs offscreen, no display needed
 .venv/bin/ruff check .
 ```
 

@@ -30,7 +30,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from mediabrowser.core import ai, ai_chapters
+from mediabrowser.core import ai, ai_chapters, creds
+from mediabrowser.gui import unlock
 from mediabrowser.gui.worker import run_job
 
 
@@ -41,7 +42,11 @@ class TranslateDialog(QDialog):
         self.setModal(True)
         self.resize(720, 520)
         self._jobs: list = []
-        self._settings = ai.load_settings(unlock=True)
+        # Opening raises no keyring prompt: with it locked, Romanise asks for its
+        # password first (unlock.py).
+        self._settings = ai.load_settings()
+        self._unlocker = unlock.Unlocker(self)
+        self._unlocker.answered.connect(self._keyring_answered)
         # (chapter_index, current title) for every chapter that has one.
         self._titled = [(i, ch["title"]) for i, ch in enumerate(video["chapters"]) if ch["title"]]
         self._translated: list[tuple[str, str | None]] | None = None
@@ -84,11 +89,16 @@ class TranslateDialog(QDialog):
             item = QTreeWidgetItem([str(i + 1), title, "", ""])
             item.setTextAlignment(0, Qt.AlignRight | Qt.AlignVCenter)
             self.tree.addTopLevelItem(item)
+        self._say_where()
+
+    def _say_where(self) -> None:
         self.romanise_button.setEnabled(self._ready())
         if self._ready():
             where, _protection = ai.destination(self._settings)
             self.status.setText(
-                f"Romanise sends these {len(self._titled)} titles {where}. One AI "
+                ("The keyring is locked, so the AI's key can't be read yet: Romanise asks "
+                 "for its password first. " if ai.key_locked(self._settings) else "")
+                + f"Romanise sends these {len(self._titled)} titles {where}. One AI "
                 "request, a fraction of a cent; nothing changes until Apply.")
 
     def _ready(self) -> bool:
@@ -97,13 +107,22 @@ class TranslateDialog(QDialog):
         if not self._titled:
             self.status.setText("None of these chapters has a name yet.")
             return False
-        if not ai.is_configured(self._settings):
+        if not ai.is_configured(self._settings) and not ai.key_locked(self._settings):
             self.status.setText(ai.not_ready(self._settings))
             return False
         return True
 
     def start(self) -> None:
         if self._jobs or not self._ready():
+            return
+        if ai.key_locked(self._settings):
+            # Its password asked for now, once; the key read when it's given.
+            state = self._unlocker.ask()
+            if state == creds.OPEN_ALREADY:
+                self._keyring_answered(True)
+            else:
+                self.status.setText(unlock.asked("Romanise") if state == creds.ASKED
+                                    else unlock.waiting("Romanise"))
             return
         settings = self._settings
         titles = [title for _, title in self._titled]
@@ -117,6 +136,13 @@ class TranslateDialog(QDialog):
             on_failed=self._failed,
             purpose="Romanise Titles",
         ))
+
+    def _keyring_answered(self, unlocked: bool) -> None:
+        if unlocked:
+            self._settings = ai.load_settings()
+            self._say_where()
+        self.status.setText(unlock.unlocked("Romanise") if unlocked
+                            else unlock.stayed_locked("Romanise"))
 
     def _failed(self, message: str) -> None:
         self._jobs.clear()

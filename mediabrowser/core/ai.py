@@ -161,6 +161,9 @@ KEY_HELD = "_key_held"
 # Given to settings_from by load_settings: why the keyring's key couldn't be read (it is
 # locked, or asks for its password), said as KEY_HELD is when there's no key to send.
 KEY_UNREAD = "_key_unread"
+# Given back: the key couldn't be read because the keyring is locked (or asks for its
+# password now): a button that sends to the AI asks it to unlock (key_locked).
+KEY_LOCKED = "_key_locked"
 # Given to settings_from with the saved key: the keyring entry it came from (KEY_SLOTS).
 KEY_SLOT = "_key_slot"
 # Given back: the provider the address is (provider_of).
@@ -314,6 +317,7 @@ def settings_from(app_settings: dict, form: bool = False) -> dict:
         settings[KEY_HELD] = env_key_held(settings[SETTING_BASE_URL])
     if not settings[SETTING_KEY] and not settings[KEY_HELD] and app_settings.get(KEY_UNREAD):
         settings[KEY_HELD] = app_settings[KEY_UNREAD]
+    settings[KEY_LOCKED] = bool(app_settings.get(KEY_LOCKED)) and not settings[SETTING_KEY]
     # Over plain http to another machine: only once confirmed for that server.
     settings[KEY_IN_CLEAR_HELD] = False
     address = settings[SETTING_BASE_URL]
@@ -535,12 +539,15 @@ def load_settings(app_settings: dict | None = None, unlock: bool = False) -> dic
     given, already loaded), with the key from the keyring, for the server it
     was entered for (key_origin). A keyring that can't be reached, or stays
     locked, just means no key - the environment's, if it has one, doesn't
-    need it - and a locked one is said as the reason (KEY_UNREAD). It is
-    asked to unlock (`unlock`) only for something the user did that needs the
-    key: opening an AI window, not the window's network status (creds)."""
+    need it - and a locked one is said as the reason (KEY_UNREAD, KEY_LOCKED).
+    It is asked to unlock (`unlock`) only for something the user did that needs
+    the key: a button that sends to the AI, never a window opening (creds). With
+    the AI switched off in Settings → Privacy, the keyring isn't asked at all."""
     app_settings = store.load_app_settings() if app_settings is None else dict(app_settings)
     address = str(app_settings.get(SETTING_BASE_URL) or DEFAULT_BASE_URL).rstrip("/")
-    if os.environ.get(API_KEY_ENV, "").strip() and origin_of(address) == NANOGPT_ORIGIN:
+    if not privacy.allowed(privacy.AI, app_settings):
+        app_settings[SETTING_KEY] = ""      # nothing is sent: nothing is read either
+    elif os.environ.get(API_KEY_ENV, "").strip() and origin_of(address) == NANOGPT_ORIGIN:
         app_settings[SETTING_KEY] = ""      # the environment's stands, the keyring unasked
     else:
         # Another endpoint than Nano-GPT's is never sent the environment's key
@@ -548,6 +555,7 @@ def load_settings(app_settings: dict | None = None, unlock: bool = False) -> dic
         slot = key_slot(address, unlock)
         app_settings[KEY_SLOT] = slot
         app_settings[SETTING_KEY], app_settings[KEY_UNREAD] = _read_key(slot, unlock)
+        app_settings[KEY_LOCKED] = bool(app_settings[KEY_UNREAD])
         if app_settings[SETTING_KEY]:
             app_settings[KEY_ORIGIN] = key_origin(app_settings.get(SETTING_BASE_URL), slot, unlock)
     return settings_from(app_settings)
@@ -735,6 +743,13 @@ def active_model(settings: dict) -> str:
     if in_privacy_mode(settings):
         return settings.get(SETTING_PRIVATE_MODEL) or DEFAULT_PRIVATE_MODEL
     return settings[SETTING_MODEL]
+
+
+def key_locked(settings: dict) -> bool:
+    """Whether the AI may be asked but its key couldn't be read, the keyring being
+    locked (or asking for its password now): a button that sends to the AI then
+    asks the keyring to unlock first (gui/unlock.py), and nothing else does."""
+    return allowed(settings) and bool(settings.get(KEY_LOCKED)) and not settings.get(SETTING_KEY)
 
 
 def is_configured(settings: dict) -> bool:

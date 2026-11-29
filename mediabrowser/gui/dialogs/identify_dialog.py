@@ -38,8 +38,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mediabrowser.core import ai, autoname, naming, privacy, reach, setlistfm, store
-from mediabrowser.gui import identified
+from mediabrowser.core import ai, autoname, creds, naming, privacy, reach, setlistfm, store
+from mediabrowser.gui import identified, unlock
 
 SETTINGS_KEY = "identify_options"
 
@@ -172,7 +172,11 @@ class IdentifyDialog(QDialog):
         self._cancel = threading.Event()
         self._counts = {"done": 0, "better": 0, "same": 0, "error": 0}
         self._ai_used = 0
-        self._ai_settings = ai.load_settings(unlock=True)
+        # Opening raises no keyring prompt: with it locked, Start asks for its password
+        # first when the AI is among the methods (unlock.py).
+        self._ai_settings = ai.load_settings()
+        self._unlocker = unlock.Unlocker(self)
+        self._unlocker.answered.connect(self._keyring_answered)
         # Where each service can be reached, as Settings has it: for saying so.
         self._reach = reach.services(ai_settings=self._ai_settings)
         self._build()
@@ -360,9 +364,10 @@ class IdentifyDialog(QDialog):
         the window does, so what was true when it was first opened isn't
         what a run may go by - the AI switched off in Settings since then
         stays off here, and switched on, it's offered."""
-        self._ai_settings = ai.load_settings(unlock=True)
+        self._ai_settings = ai.load_settings()
         self._reach = reach.services(ai_settings=self._ai_settings)
-        not_ready = ai.not_ready(self._ai_settings)
+        # A locked keyring keeps the AI on offer: Start asks it to unlock.
+        not_ready = "" if ai.key_locked(self._ai_settings) else ai.not_ready(self._ai_settings)
         musicbrainz = privacy.allowed(privacy.MUSICBRAINZ)
         setlist_off = setlistfm.not_ready()
         for method, check in self.method_checks.items():
@@ -382,6 +387,13 @@ class IdentifyDialog(QDialog):
         searches = self._reach[privacy.WEB_SEARCH].on
         self.method_checks[autoname.AI_LOOK].setText(
             METHOD_TEXT[autoname.AI_LOOK][0] + (" and searches the web" if searches else ""))
+
+    def _keyring_answered(self, unlocked: bool) -> None:
+        if not self.running():
+            self._refresh_availability()
+            self._update_estimate()
+        self.summary.setText(unlock.unlocked("Start") if unlocked
+                             else unlock.stayed_locked("Start"))
 
     def showEvent(self, event) -> None:
         # Shown again after Settings changed: what may run has too.
@@ -475,6 +487,15 @@ class IdentifyDialog(QDialog):
         videos = self.videos()
         options = self.options()
         if not videos or not options.methods:
+            return
+        if options.methods & set(autoname.AI_METHODS) and ai.key_locked(self._ai_settings):
+            # Its password asked for now, once; the key read when it's given.
+            state = self._unlocker.ask()
+            if state == creds.OPEN_ALREADY:
+                self._keyring_answered(True)
+            else:
+                self.summary.setText(unlock.asked("Start") if state == creds.ASKED
+                                     else unlock.waiting("Start"))
             return
         self._save_options()
         self.main.begin_identify_run()

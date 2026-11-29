@@ -53,7 +53,7 @@ from mediabrowser.core import (
     setlistfm,
     store,
 )
-from mediabrowser.gui import links, network_status, plain
+from mediabrowser.gui import links, network_status, plain, unlock
 from mediabrowser.gui.plain import tooltip
 from mediabrowser.gui.worker import run_job
 
@@ -243,7 +243,11 @@ class SettingsDialog(QDialog):
         agreed = str(self._app_settings.get(ai.SETTING_KEY_IN_CLEAR) or "")
         self._plain_confirmed = [entry for entry in self._plain_at_open if entry[1] == agreed]
         self._plain_allowed: list[tuple[str, str]] = []
-        self._stored_setlist_key = setlistfm.stored_key(unlock=True)
+        self._stored_setlist_key = setlistfm.stored_key()
+        # Opening asks the keyring nothing that could raise its prompt: locked, the keys
+        # are shown blank and Unlock… (the AI tab) asks for its password (_unlock).
+        self._unlocker = unlock.Unlocker(self)
+        self._unlocker.answered.connect(self._keyring_answered)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_privacy_tab(), "Privacy")
@@ -275,20 +279,20 @@ class SettingsDialog(QDialog):
     def _saved_keys(address: str) -> dict:
         """{provider: (its saved key, the server it was entered for, its keyring entry)}
         as the keyring has them: the saved address's provider's as load_settings reads
-        it, each other's at its own preset address. Settings opened is the user's own
-        doing: a locked keyring is asked to unlock (once: the reads after it fail at
-        once while its prompt is up)."""
+        it, each other's at its own preset address. A locked keyring isn't asked to
+        unlock: opening Settings needs no key, and its keys read as none until Unlock…
+        has it unlocked (_unlock)."""
         found = {}
         at = ai.provider_of(address)
         for provider in ai.PROVIDERS:
             there = address if provider == at else ai.PROVIDER_ADDRESSES.get(provider, "")
             if there:
-                slot = ai.key_slot(there, unlock=True)
+                slot = ai.key_slot(there)
             else:
-                slot = ai.OTHER if ai.stored_key(ai.OTHER, unlock=True) \
-                    or not ai.stored_key(ai.NANOGPT, unlock=True) else ai.NANOGPT
-            key = ai.stored_key(slot, unlock=True)
-            origin = ai.key_origin(there or address, slot, unlock=True) if key else None
+                slot = ai.OTHER if ai.stored_key(ai.OTHER) \
+                    or not ai.stored_key(ai.NANOGPT) else ai.NANOGPT
+            key = ai.stored_key(slot)
+            origin = ai.key_origin(there or address, slot) if key else None
             found[provider] = (key, origin, slot)
         return found
 
@@ -557,6 +561,8 @@ class SettingsDialog(QDialog):
         key_row.addWidget(self.show_key)
         keyring_error = creds.backend_error()
         self._keyring_error = keyring_error
+        # Locked, or asking for its password now (a button that sends to the AI asked).
+        self._keyring_locked = keyring_error is not None and creds.found_locked()
         key_note = QLabel(self._key_note(provider))
         key_note.setObjectName("hintLabel")
         key_note.setWordWrap(True)
@@ -641,6 +647,28 @@ class SettingsDialog(QDialog):
         form.addRow("Provider:", self.provider)
         form.addRow(self.key_label, key_row)
         form.addRow("", key_note)
+        # A locked keyring kept the saved keys from being read: Unlock… asks for its
+        # password, once, and they are read then.
+        self.unlock_note = QLabel()
+        self.unlock_note.setObjectName("warningLabel")
+        self.unlock_note.setWordWrap(True)
+        self.unlock_note.setTextFormat(Qt.PlainText)
+        self.unlock_button = QPushButton("Unlock…")
+        self.unlock_button.setAutoDefault(False)
+        self.unlock_button.setToolTip("Asks for the keyring's password where your desktop "
+                                      "asks for it; the saved keys are read once it is given")
+        self.unlock_button.clicked.connect(self._unlock)
+        unlock_row = QHBoxLayout()
+        unlock_row.setContentsMargins(0, 0, 0, 0)
+        unlock_row.addWidget(self.unlock_note, 1)
+        unlock_row.addWidget(self.unlock_button, 0, Qt.AlignTop)
+        form.addRow("", unlock_row)
+        locked = self._keyring_locked
+        self.unlock_note.setText(
+            "The keyring is locked, so the keys saved in it couldn't be read: Unlock… asks "
+            "for its password, and they are read then." if locked else "")
+        self.unlock_note.setVisible(locked)
+        self.unlock_button.setVisible(locked)
         held = self._held_back_row()
         if held is not None:
             form.addRow("", held)
@@ -677,6 +705,9 @@ class SettingsDialog(QDialog):
         one, and no variable stands in for it."""
         if self._keyring_error is None:
             return KEY_NOTES[provider]
+        if self._keyring_locked:
+            return (f"{KEY_NOTES[provider]} The keyring is locked: its key shows once "
+                    f"Unlock… below has it unlocked.")
         if provider == ai.NANOGPT:
             return f"{self._keyring_error} Until then, set {ai.API_KEY_ENV} in the environment."
         name = ai.PROVIDERS[provider]
@@ -685,6 +716,52 @@ class SettingsDialog(QDialog):
         return (f"{self._keyring_error} Until then, {whose} key can't be kept, and nothing "
                 f"stands in for it: {ai.API_KEY_ENV} is Nano-GPT's, and goes to Nano-GPT "
                 f"alone.")
+
+    # --- a locked keyring ------------------------------------------------
+
+    def _unlock(self) -> None:
+        """Unlock…: the keyring asked for its password where the desktop asks for it,
+        once (a second press waits for the same prompt), and nothing here waits for
+        it: Save and Cancel stay the user's."""
+        state = self._unlocker.ask()
+        if state == creds.OPEN_ALREADY:     # unlocked meanwhile
+            self._keyring_answered(True)
+            return
+        self.unlock_button.setEnabled(False)
+        self.unlock_note.setText("Waiting for the keyring's password: enter it where your "
+                                 "desktop asks for it.")
+
+    def _keyring_answered(self, unlocked: bool) -> None:
+        if not unlocked:
+            self.unlock_button.setEnabled(True)
+            self.unlock_note.setText("The keyring stayed locked: its password wasn't given. "
+                                     "Unlock… asks again.")
+            return
+        self._keys_read()
+
+    def _keys_read(self) -> None:
+        """The keyring unlocked: the saved keys read now, each shown where its field is
+        still empty. One typed here meanwhile stays as typed, and Save keeps it."""
+        self._typed[self._shown_provider] = self.key.text()
+        fresh = self._saved_keys(self._app_settings.get(ai.SETTING_BASE_URL)
+                                 or ai.DEFAULT_BASE_URL)
+        for provider, (key, _origin, _slot) in fresh.items():
+            if key and not self._typed.get(provider, "").strip():
+                self._typed[provider] = key
+        self._saved = fresh
+        self.key.blockSignals(True)
+        self.key.setText(self._typed.get(self._shown_provider, ""))
+        self.key.blockSignals(False)
+        setlist_key = setlistfm.stored_key()
+        if setlist_key and not self.setlist_key.text().strip():
+            self.setlist_key.setText(setlist_key)
+        self._stored_setlist_key = setlist_key
+        self._keyring_error = creds.backend_error()
+        self._keyring_locked = self._keyring_error is not None and creds.found_locked()
+        self.key_note.setText(self._key_note(self._shown_provider))
+        self.setlist_key_note.setText(self._setlist_key_note())
+        self.unlock_button.hide()
+        self.unlock_note.setText("The keyring is unlocked: the saved keys are read.")
 
     def _provider_chosen(self) -> None:
         """A provider picked from the list: its address and its model fill in (another
@@ -733,6 +810,14 @@ class SettingsDialog(QDialog):
         protocol = ai.protocol_of(self._address())
         self.protocol.setText(ai.PROTOCOL_WORDS.get(protocol, protocol))
 
+    @staticmethod
+    def _setlist_key_note() -> str:
+        keyring_error = creds.backend_error()
+        if keyring_error is None:
+            return ("The key is kept in the system keyring, not in a file. Setting "
+                    f"{setlistfm.API_KEY_ENV} in the environment overrides it.")
+        return f"{keyring_error} Until then, set {setlistfm.API_KEY_ENV} in the environment."
+
     def _build_setlist_tab(self) -> QWidget:
         about = QLabel(SETLISTFM_ABOUT)
         about.setObjectName("hintLabel")
@@ -749,15 +834,10 @@ class SettingsDialog(QDialog):
         key_row.setContentsMargins(0, 0, 0, 0)
         key_row.addWidget(self.setlist_key, 1)
         key_row.addWidget(show)
-        keyring_error = creds.backend_error()
-        note = QLabel(
-            "The key is kept in the system keyring, not in a file. Setting "
-            f"{setlistfm.API_KEY_ENV} in the environment overrides it."
-            if keyring_error is None
-            else f"{keyring_error} Until then, set {setlistfm.API_KEY_ENV} in the environment."
-        )
+        note = QLabel(self._setlist_key_note())
         note.setObjectName("hintLabel")
         note.setWordWrap(True)
+        self.setlist_key_note = note
         self.setlist_test_button = QPushButton("Test")
         self.setlist_test_button.setToolTip("Asks setlist.fm one small question with this key")
         self.setlist_test_button.clicked.connect(self.test_setlist_key)

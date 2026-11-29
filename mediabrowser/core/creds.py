@@ -15,7 +15,8 @@ wait behind it; once the keyring answers (its password given), it is asked
 again as before.
 
 A locked keyring is asked to unlock only for something the user did that
-needs a key (`unlock`: opening Settings or an AI window, saving a key). Its
+needs a key (`unlock`: Settings' Unlock… and Save, a button that sends to the
+AI) - never for a window opening, which only asks whether it is locked. Its
 unlock prompt is the desktop keyring's, not the app's: it stays up after the
 app has given up on it, and after the app has quit, and each call that asks
 while it's locked queues another - KDE Wallet showed them one after another,
@@ -27,6 +28,13 @@ collection's Locked property, which raises no prompt), and a call that may
 not unlock it fails at once (Locked), where until Nov 2026 the window's
 network status raised a prompt at every start. While one prompt waits for
 its password, the calls after it fail at once (Unlocking): never a second.
+
+**Unlock** (`unlock`: Settings' Unlock…, and a button that sends to the AI while
+the key can't be read): the prompt raised on the keyring's thread with nobody
+waiting for it, so the window's thread never does, and `answered` told once it
+is answered (the password given, or the prompt cancelled): the keys are read
+then. One already up is waited for instead of raising a second (from
+SealedLore's keychain.unlock, Nov 2026).
 """
 
 from __future__ import annotations
@@ -45,8 +53,8 @@ SERVICE = config.APP_NAME
 ANSWER_SECONDS = 2.0
 
 LOCKED_SAID = ("The keyring is locked, so the keys saved in it can't be read until "
-               "it's unlocked. It asks for its password when you open Settings or "
-               "an AI window.")
+               "it's unlocked: Unlock… in Settings → AI asks for its password, and so "
+               "does a button that sends to the AI.")
 
 
 class NotAnswering(Exception):
@@ -83,6 +91,10 @@ class _Call:
         self.value = self.error = None
         self.given_up = False
         self.unlocking = False  # it found the keyring locked, and asked it to unlock
+        # Made though nobody waits for it (unlock), and told when answered:
+        # called on the keyring's thread with whether it is unlocked now.
+        self.keep = False
+        self.answered: list = []
 
 
 _calls: queue.Queue = queue.Queue()
@@ -96,7 +108,7 @@ def _ask_the_keyring() -> None:
     while True:
         call = _calls.get()
         with _lock:
-            if call.given_up:
+            if call.given_up and not call.keep:
                 continue        # its caller has gone on without it: not done late
             _current = call
         try:
@@ -105,7 +117,21 @@ def _ask_the_keyring() -> None:
             call.error = error
         with _lock:
             _current = None
+            told = list(call.answered)
         call.done.set()
+        if told:
+            # Whether it is unlocked now: asked again without unlocking it (a
+            # prompt cancelled leaves it locked).
+            try:
+                state = _state(keyring.get_keyring())
+            except Exception:  # noqa: BLE001 - as if still locked
+                state = LOCKED
+            _seen[:] = [state, time.monotonic()]
+            for answered in told:
+                try:
+                    answered(state != LOCKED)
+                except Exception:  # noqa: BLE001 - never this thread's end
+                    pass
 
 
 def _call(fn, *args):
@@ -235,6 +261,66 @@ def found_locked() -> bool:
         if _current is not None and _current.unlocking:
             return True
     return _seen[0] == LOCKED
+
+
+ASKED, WAITING, OPEN_ALREADY = "asked", "waiting", "open"
+_unlocking: _Call | None = None     # the last unlock's call
+# The entry read to unlock the keyring: reading any of its entries makes the
+# backend unlock the collection first, raising the desktop's prompt.
+UNLOCK_WITH = "nanogpt-api-key"
+
+
+def unlock(answered) -> str:
+    """Unlock, the user's own doing: the keyring asked to unlock on its own
+    thread, raising its prompt for the password, with nobody waiting for it
+    (never the window's thread). `answered(unlocked)` is called on the keyring's
+    thread once the prompt is answered: unlocked, or cancelled. WAITING when a
+    prompt is up already (its answer is told too, and no second is raised),
+    OPEN_ALREADY when it wasn't found locked (the keys can be read now:
+    `answered` isn't called), else ASKED."""
+    global _asker, _unlocking
+    with _lock:
+        if _unlocking is not None and not _unlocking.done.is_set():
+            _told_once(_unlocking, answered)        # pressed again
+            return WAITING
+        if _current is not None and (_current.unlocking or _current.given_up):
+            _told_once(_current, answered)
+            return WAITING
+        if _seen[0] != LOCKED:
+            return OPEN_ALREADY
+        call = _unlocking = _Call(_unlock_now, ())
+        # Nobody waits for it: the calls after it fail at once while its prompt
+        # is up (Unlocking), as after any call given up on.
+        call.given_up = call.keep = True
+        call.answered.append(answered)
+        if _asker is None or not _asker.is_alive():
+            _asker = threading.Thread(target=_ask_the_keyring, daemon=True,
+                                      name="mediabrowser-keyring")
+            _asker.start()
+        _calls.put(call)
+    return ASKED
+
+
+def _told_once(call: _Call, answered) -> None:
+    """`answered` told of `call`'s answer, once however often it is pressed."""
+    if answered not in call.answered:
+        call.answered.append(answered)
+
+
+def _unlock_now() -> None:
+    """On the keyring's thread: the collection the keys are kept in asked to
+    unlock, if it is locked - an entry read, which the backend unlocks it for
+    (the prompt, waited for)."""
+    if _may_ask(True) != LOCKED:
+        return
+    keyring.get_password(SERVICE, UNLOCK_WITH)
+
+
+def unlocking() -> bool:
+    """Whether a prompt for the keyring's password is up now (asks nothing)."""
+    with _lock:
+        return (_unlocking is not None and not _unlocking.done.is_set()) or (
+            _current is not None and _current.unlocking)
 
 
 def _get(name: str, unlock: bool) -> str | None:

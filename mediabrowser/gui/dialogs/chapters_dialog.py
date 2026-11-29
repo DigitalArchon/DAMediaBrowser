@@ -69,6 +69,7 @@ from mediabrowser.core import (
     ai_chapters,
     autoname,
     chaptergen,
+    creds,
     library,
     menu_chapters,
     methods,
@@ -83,7 +84,7 @@ from mediabrowser.core import (
     store,
     utils,
 )
-from mediabrowser.gui import audio_analysis, links
+from mediabrowser.gui import audio_analysis, links, unlock
 from mediabrowser.gui.plain import tooltip
 from mediabrowser.gui.worker import run_job
 
@@ -297,8 +298,14 @@ class ChaptersDialog(QDialog):
         self._method_picked = False
         self._result: tuple[str, object] | None = None
 
-        # The model's answer, while it is what the table shows.
-        self._ai_settings = ai.load_settings(unlock=True)
+        # The model's answer, while it is what the table shows. Opening asks the keyring
+        # nothing that could raise its prompt: with it locked, the key is read once a
+        # button that sends to the AI has had it unlocked (_unlock_for).
+        self._ai_settings = ai.load_settings()
+        self._unlocker = unlock.Unlocker(self)
+        self._unlocker.answered.connect(self._keyring_answered)
+        # The button whose press asked the keyring to unlock, and the line that says so.
+        self._unlocking_for: tuple[str, QLabel] | None = None
         # Whether this window has asked the AI: from then on, Settings changed here may
         # not move it to a less private model (ai.move_refusal).
         self._asked_ai = False
@@ -1479,7 +1486,9 @@ class ChaptersDialog(QDialog):
         )
 
     def _update_ai_controls(self) -> None:
-        configured = ai.is_configured(self._ai_settings) and not self._private
+        # The keyring locked, Ask AI asks it to unlock first (_unlock_for).
+        configured = ((ai.is_configured(self._ai_settings) or ai.key_locked(self._ai_settings))
+                      and not self._private)
         situation = self._ai_situation() if configured else None
         busy = self._ai_job is not None or self._ai_waiting or self._figure_job is not None
         self.ask_ai_button.setEnabled(configured and situation is not None and not busy)
@@ -1504,8 +1513,10 @@ class ChaptersDialog(QDialog):
             "check where they start and name them"
         )
         where, _protection = ai.destination(self._ai_settings, situation.online)
+        locked = ("The keyring is locked, so the AI's key can't be read yet: Ask AI asks "
+                  "for its password first. " if ai.key_locked(self._ai_settings) else "")
         self.ai_hint.setText(
-            f"To {what}, sends the file and folder names, the chapter times"
+            f"{locked}To {what}, sends the file and folder names, the chapter times"
             f"{', the tracklist' if situation.tracks else ''}"
             f"{f' and {frames} frames' if frames else ''} {where}. Costs a few cents; "
             "nothing is applied until Apply."
@@ -1513,6 +1524,9 @@ class ChaptersDialog(QDialog):
 
     def ask_ai(self) -> None:
         if self._ai_job is not None or self._private:
+            return
+        if ai.key_locked(self._ai_settings):
+            self._unlock_for("Ask AI", self.ai_hint)
             return
         # Placing wants the audio's candidate boundaries, so measure first.
         if (self._ai_mode() == ai_chapters.PLACE and self._can_analyse
@@ -1671,11 +1685,14 @@ class ChaptersDialog(QDialog):
 
     def _menu_where(self) -> str:
         """Where Read the Menu's pictures will go, before it's pressed."""
-        if not ai.is_configured(self._ai_settings):
+        locked = ai.key_locked(self._ai_settings)
+        if not ai.is_configured(self._ai_settings) and not locked:
             return ai.not_ready(self._ai_settings)
         where, _protection = ai.destination(self._ai_settings)
         return (f"Sends pictures of the menu's buttons, and the file and folder names, "
-                f"{where}.")
+                f"{where}." + (" The keyring is locked, so the AI's key can't be read yet: "
+                               "Read the Menu asks for its password first."
+                               if locked else ""))
 
     def _update_menu_controls(self) -> None:
         """Until the menu is read, its line says where the pictures will go."""
@@ -1703,6 +1720,11 @@ class ChaptersDialog(QDialog):
             f"{len(disc.buttons)} button(s) on {len(disc.pages)} menu page(s) play "
             f"{len(chapters)} of the {len(self.video['chapters'])} chapters."
         )
+        if ai.key_locked(self._ai_settings):
+            self.menu_button.setEnabled(True)
+            self._unlock_for("Read the Menu", self.menu_status)
+            self.menu_status.setText(f"{found} {self.menu_status.text()}")
+            return
         if not ai.is_configured(self._ai_settings):
             self.menu_button.setEnabled(True)
             self.menu_status.setText(f"{found} {ai.not_ready(self._ai_settings)}")
@@ -1711,6 +1733,10 @@ class ChaptersDialog(QDialog):
         self._ask_menu()
 
     def _ask_menu(self) -> None:
+        if ai.key_locked(self._ai_settings):
+            self.menu_button.setEnabled(True)
+            self._unlock_for("Read the Menu", self.menu_status)
+            return
         if not ai.is_configured(self._ai_settings):
             self.menu_status.setText(ai.not_ready(self._ai_settings))
             return
@@ -1850,23 +1876,50 @@ class ChaptersDialog(QDialog):
         if tab is None:
             tab = TAB_AI if ai.allowed(self._ai_settings) else TAB_PRIVACY
         if SettingsDialog(self, tab).exec():
-            changed = ai.load_settings()
-            # Once this window has asked the AI, what it has worked on goes on only at
-            # its privacy or higher: a less private model is for a window opened again
-            # (ai.carry_on, ai.move_refusal), and every AI control here says so.
-            if self._asked_ai:
-                changed = ai.carry_on(self._ai_settings, changed, "Detect Chapters")
-                refused = ai.move_refusal(changed)
-                if refused:
-                    self.status.setText(refused)
-            self._ai_settings = changed
-            self._reach = reach.services(ai_settings=self._ai_settings)
-            self._update_menu_controls()
-            self._update_mb_controls()
-            self._update_setlist_controls()
-            self._update_online_check()
-            self._update_ai_controls()
-            self._update_figure_controls()
+            self._settings_read_again()
+
+    def _settings_read_again(self) -> None:
+        """Settings as they are now, and the key: after Settings was saved, or the
+        keyring unlocked."""
+        changed = ai.load_settings()
+        # Once this window has asked the AI, what it has worked on goes on only at
+        # its privacy or higher: a less private model is for a window opened again
+        # (ai.carry_on, ai.move_refusal), and every AI control here says so.
+        if self._asked_ai:
+            changed = ai.carry_on(self._ai_settings, changed, "Detect Chapters")
+            refused = ai.move_refusal(changed)
+            if refused:
+                self.status.setText(refused)
+        self._ai_settings = changed
+        self._reach = reach.services(ai_settings=self._ai_settings)
+        self._update_menu_controls()
+        self._update_mb_controls()
+        self._update_setlist_controls()
+        self._update_online_check()
+        self._update_ai_controls()
+        self._update_figure_controls()
+
+    # --- a locked keyring -------------------------------------------------
+
+    def _unlock_for(self, what: str, line: QLabel) -> None:
+        """A button that sends to the AI (`what`) pressed while the keyring is locked:
+        its password asked for now - one prompt, a second press waiting for the same
+        one - and the key read once it's given. Nothing is sent until it is pressed
+        again."""
+        self._unlocking_for = (what, line)
+        state = self._unlocker.ask()
+        if state == creds.OPEN_ALREADY:     # unlocked meanwhile: read it now
+            self._keyring_answered(True)
+            return
+        line.setText(unlock.asked(what) if state == creds.ASKED else unlock.waiting(what))
+
+    def _keyring_answered(self, unlocked: bool) -> None:
+        if unlocked:
+            self._settings_read_again()
+        if self._unlocking_for is not None:
+            what, line = self._unlocking_for
+            self._unlocking_for = None
+            line.setText(unlock.unlocked(what) if unlocked else unlock.stayed_locked(what))
 
     def _update_online_check(self) -> None:
         """The AI's web search, unless the endpoint can't, Settings → Privacy
@@ -1967,14 +2020,16 @@ class ChaptersDialog(QDialog):
     def _update_figure_controls(self) -> None:
         model = ai.short_model_name(ai.active_model(self._ai_settings))
         busy = self._figure_job is not None
-        self.hints_toggle.setEnabled(not self._private and ai.is_configured(self._ai_settings))
+        locked = ai.key_locked(self._ai_settings)
+        self.hints_toggle.setEnabled(not self._private and (
+            ai.is_configured(self._ai_settings) or locked))
         if self._private:
             self.figure_button.setEnabled(False)
             self.figure_note.setText(
                 "This video is private, so there's nothing to figure out with: the AI "
                 "and MusicBrainz aren't used for it."
             )
-        elif not ai.is_configured(self._ai_settings):
+        elif not ai.is_configured(self._ai_settings) and not locked:
             self.figure_button.setEnabled(False)
             self.figure_note.setText(
                 "Uses the AI, which can't be asked: " + ai.not_ready(self._ai_settings)
@@ -1983,7 +2038,10 @@ class ChaptersDialog(QDialog):
             self.figure_button.setEnabled(
                 self._ai_job is None and self._menu_job is None
             )
-            self.figure_note.setText(self._figure_note(model))
+            self.figure_note.setText(
+                ("The keyring is locked, so the AI's key can't be read yet: Just Figure It "
+                 "Out asks for its password first.\n\n" if locked else "")
+                + self._figure_note(model))
 
     def _figure_note(self, model: str) -> str:
         """What Just Figure It Out does, and where each part of it goes, as
@@ -2009,8 +2067,12 @@ class ChaptersDialog(QDialog):
     def figure_it_out(self) -> None:
         """Identify this video as Identify Library would, with every method
         and the most accurate first, and show what it would change."""
-        if (self._figure_job is not None or self._private
-                or not ai.is_configured(self._ai_settings)):
+        if self._figure_job is not None or self._private:
+            return
+        if ai.key_locked(self._ai_settings):
+            self._unlock_for("Just Figure It Out", self.figure_note)
+            return
+        if not ai.is_configured(self._ai_settings):
             return
         video = dict(self.video, chapters=[dict(c) for c in self.video["chapters"]])
         options = self._figure_options()
