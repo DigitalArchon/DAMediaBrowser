@@ -377,7 +377,8 @@ disc puts them on, with nothing matched or guessed. Chapters no
 button plays (the story films between songs, an encore break, the
 credits) are named by the AI's judgement and marked as such. It
 needs a Nano-GPT key for the reading, costs a cent or two with
-Sonnet, and takes about half a minute. Discs whose menus are written
+Sonnet, and takes about half a minute; **Stop** ends it at any point
+and sends nothing more, as Ask AI's does. Discs whose menus are written
 in Java (BD-J) can't be read this way yet, nor can a DVD's menus (its
 chapters are read), and a rip to a single file has left its menus
 behind — for anything but a Blu-ray the tab is switched off and says so.
@@ -1100,8 +1101,8 @@ is locked with nobody to give its password is given 2 seconds, then the app
 goes on as if no key were kept. Rescan leaves out a library that isn't
 connected; a scan, Locate Moved Folder or Import Catalog that is cancelled
 but stuck on a share that has gone is let go of after 3 seconds, and saves
-nothing. Stop in Export Audio, Detect Chapters (asking the AI) and Identify
-Library works the same way. Without a Stop, a scan, Identify's look at the
+nothing. Stop in Export Audio, Detect Chapters (asking the AI, or reading
+the disc's menu) and Identify Library works the same way. Without a Stop, a scan, Identify's look at the
 audio, Detect Chapters' measuring and an export end by themselves when the
 share they read from stops answering: once one has stood still for 10
 seconds, the share is asked, and if it doesn't answer it is taken as gone
@@ -1141,7 +1142,7 @@ not bundled: they are the system's own.
 ## Development
 
 ```
-.venv/bin/python -m pytest      # 1,819 tests; Qt runs offscreen, no display needed
+.venv/bin/python -m pytest      # 1,825 tests; Qt runs offscreen, no display needed
 .venv/bin/ruff check .
 ```
 

@@ -314,6 +314,8 @@ class ChaptersDialog(QDialog):
         self._disc_menu: menu_chapters.DiscMenu | None = None
         self._menu_result: ai_chapters.Result | None = None
         self._menu_job = None
+        # Read the Menu's own, reading and asking: set by its Stop, and by closing.
+        self._menu_cancel: threading.Event | None = None
 
         # Just Figure It Out's answer, while it is what the table shows; and
         # the last one's report, which stays readable after.
@@ -643,6 +645,12 @@ class ChaptersDialog(QDialog):
             "Reads the disc's menu here, then sends pictures of its buttons to the AI - "
             "a cent or two")
         self.menu_button.clicked.connect(self.read_menu)
+        # While the menu is read or the model asked: the work let go of, the dialog
+        # free again, and nothing of it applied.
+        self.stop_menu_button = QPushButton("Stop")
+        self.stop_menu_button.setToolTip("Stop reading the menu: nothing is applied")
+        self.stop_menu_button.clicked.connect(self.stop_menu)
+        self.stop_menu_button.hide()
         self.menu_status = QLabel("")
         self.menu_status.setObjectName("hintLabel")
         self.menu_status.setTextFormat(Qt.PlainText)
@@ -652,6 +660,7 @@ class ChaptersDialog(QDialog):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(10)
         row.addWidget(self.menu_button, 0, Qt.AlignTop)
+        row.addWidget(self.stop_menu_button, 0, Qt.AlignTop)
         row.addWidget(self.menu_status, 1)
         self.menu_picture = QLabel()
         self.menu_picture.setAlignment(Qt.AlignLeft | Qt.AlignTop)
@@ -1041,8 +1050,9 @@ class ChaptersDialog(QDialog):
     def done(self, result: int) -> None:
         # Closing stops any measuring still running for this dialog, and any asking.
         self._cancel.set()
-        if self._ai_cancel is not None:
-            self._ai_cancel.set()
+        for cancel in (self._ai_cancel, self._menu_cancel):
+            if cancel is not None:
+                cancel.set()
         super().done(result)
 
     # --- the tracklist ---------------------------------------------------
@@ -1614,20 +1624,48 @@ class ChaptersDialog(QDialog):
         self.progress.setFormat("Reading the disc's menu… %p%")
         self.progress.setValue(0)
         self.progress.show()
-        video, cancel = self.video, self._cancel
+        video = self.video
+        cancel = self._menu_cancel = threading.Event()
 
         def work(progress_cb):
             return menu_chapters.read(
                 video, progress_cb=lambda percent: progress_cb(str(percent)), cancel=cancel
             )
 
+        unless_stopped = self._unless_menu_stopped(cancel)
         self._menu_job = run_job(
             self, work, wants_progress=True,
-            on_progress=lambda text: self.progress.setValue(int(text)),
-            on_done=self._on_menu_read,
-            on_failed=self._on_menu_failed,
+            on_progress=unless_stopped(lambda text: self.progress.setValue(int(text))),
+            on_done=unless_stopped(self._on_menu_read),
+            on_failed=unless_stopped(self._on_menu_failed),
         )
         self._jobs.append(self._menu_job)
+        self.stop_menu_button.show()
+
+    @staticmethod
+    def _unless_menu_stopped(cancel):
+        """A handler that does nothing once Read the Menu's Stop (or closing) was
+        pressed: what comes after isn't used."""
+        def wrap(handler):
+            return lambda value: None if cancel.is_set() else handler(value)
+        return wrap
+
+    def stop_menu(self) -> None:
+        """Stop reading the menu, or asking the model to read it. What it is doing
+        is called off where it can be (the disc still being read; a request still
+        waiting on its enclave's attestation, nothing of it sent); a request
+        already sent is let go of, its answer, if one comes, thrown away and not
+        asked about again."""
+        if self._menu_job is None:
+            return
+        if self._menu_cancel is not None:
+            self._menu_cancel.set()
+        self._menu_job = None
+        self.stop_menu_button.hide()
+        self.progress.hide()
+        self.progress.setRange(0, 100)
+        self.menu_button.setEnabled(True)
+        self.menu_status.setText("Stopped - nothing was applied.")
 
     def _menu_where(self) -> str:
         """Where Read the Menu's pictures will go, before it's pressed."""
@@ -1647,6 +1685,7 @@ class ChaptersDialog(QDialog):
 
     def _on_menu_read(self, disc: menu_chapters.DiscMenu) -> None:
         self._menu_job = None
+        self.stop_menu_button.hide()
         self._disc_menu = disc
         self.progress.hide()
         page = next((p.picture for p in disc.pages if p.picture), None)
@@ -1685,16 +1724,22 @@ class ChaptersDialog(QDialog):
         self.progress.setRange(0, 0)
         self.progress.show()
         self._asked_ai = True
+        # The ask's own: Stop, or closing, keeps what hasn't gone from going.
+        cancel = self._menu_cancel = threading.Event()
+        unless_stopped = self._unless_menu_stopped(cancel)
         self._menu_job = run_job(
-            self, lambda: menu_chapters.ask(video, disc, settings, context, translate),
-            on_done=self._on_menu_answer,
-            on_failed=self._on_menu_failed,
+            self,
+            lambda: menu_chapters.ask(video, disc, settings, context, translate, cancel=cancel),
+            on_done=unless_stopped(self._on_menu_answer),
+            on_failed=unless_stopped(self._on_menu_failed),
             purpose=self._purpose,
         )
         self._jobs.append(self._menu_job)
+        self.stop_menu_button.show()
 
     def _on_menu_answer(self, result: ai_chapters.Result) -> None:
         self._menu_job = None
+        self.stop_menu_button.hide()
         self._figured = None
         self.progress.hide()
         self.progress.setRange(0, 100)
@@ -1712,6 +1757,7 @@ class ChaptersDialog(QDialog):
 
     def _on_menu_failed(self, message: str) -> None:
         self._menu_job = None
+        self.stop_menu_button.hide()
         self.progress.hide()
         self.progress.setRange(0, 100)
         self.menu_button.setEnabled(True)

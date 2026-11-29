@@ -227,3 +227,67 @@ class TestTheModelsReading:
         assert "online" not in seen or not seen["online"]
         assert result.model == ai.DEFAULT_MODEL
         assert result.mode == ai_chapters.NAME
+
+
+class TestStoppingTheAsk:
+    """Read the Menu's Stop: nothing more is sent once it is pressed - not a
+    request still waiting on Privacy Mode's attestation, nor the request again
+    to have an answer fixed."""
+
+    @pytest.fixture
+    def menu(self, disc):
+        return menu_chapters.read(title_video(disc[0]))
+
+    def test_stop_while_the_enclave_is_attested_sends_nothing(self, disc, menu, monkeypatch):
+        import threading
+
+        from mediabrowser.core import netguard, outbound, sealed
+        from tests.test_private_ai import SEALED_MODEL, FakeSealed, private_settings
+
+        if sealed.known() is None or not sealed.known()[0]:
+            monkeypatch.setattr(sealed, "_known", (True, "tinfoil"))
+        monkeypatch.setattr(netguard, "_transport",
+                            lambda request, timeout: pytest.fail("sent in the clear"))
+        cancel = threading.Event()
+
+        class StoppedWhileAttesting(FakeSealed):
+            def attest(self, model):
+                cancel.set()            # Stop, pressed while this goes on
+                return super().attest(model)
+
+        fake = StoppedWhileAttesting()
+        settings = private_settings(model=SEALED_MODEL, sealed_client=fake)
+        with pytest.raises(menu_chapters.Cancelled):
+            menu_chapters.ask(title_video(disc[0]), menu, settings, cancel=cancel)
+        assert fake.attested == 1 and fake.sealed == [], "nothing was sealed and sent"
+        assert outbound.entries()[-1].detail == ai.STOPPED
+
+    def test_an_answer_that_came_after_stop_isnt_asked_about_again(
+            self, disc, menu, monkeypatch):
+        import threading
+
+        from mediabrowser.core import netguard, privacy
+        from tests.test_private_ai import Reply
+
+        cancel, sent = threading.Event(), []
+
+        def transport(request, timeout):
+            sent.append(request.full_url)
+            cancel.set()                # Stop, pressed while the answer was on its way
+            return Reply({"id": "c1", "choices": [{"message": {"content": "Button one"}}]})
+
+        monkeypatch.setattr(netguard, "_transport", transport)
+        settings = ai.settings_from({privacy.AI: True, ai.SETTING_KEY: "sk-1"})
+        with pytest.raises(menu_chapters.Cancelled):
+            menu_chapters.ask(title_video(disc[0]), menu, settings, cancel=cancel)
+        assert len(sent) == 1, "the answer that isn't JSON isn't sent back to be fixed"
+
+    def test_stopped_before_it_is_asked_nothing_goes(self, disc, menu):
+        import threading
+
+        cancel = threading.Event()
+        cancel.set()
+        with pytest.raises(menu_chapters.Cancelled):
+            menu_chapters.ask(title_video(disc[0]), menu, ai.settings_from({}),
+                              chat=lambda *a, **k: pytest.fail("asked anyway"),
+                              cancel=cancel)

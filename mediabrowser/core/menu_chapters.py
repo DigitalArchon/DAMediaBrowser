@@ -417,12 +417,19 @@ def parse_reply(text, video: dict, disc: DiscMenu, model: str = "") -> ai_chapte
 
 
 def ask(video: dict, disc: DiscMenu, settings: dict, context: str = "",
-        translate: bool = True, chat=ai.chat) -> ai_chapters.Result:
+        translate: bool = True, chat=ai.chat, cancel=None) -> ai_chapters.Result:
     """Have the model read the menu. No web search: everything it needs is
-    in the pictures."""
+    in the pictures. Once `cancel` is set (Read the Menu's Stop) nothing more is
+    sent - not a request still waiting on Privacy Mode's attestation, nor the
+    request again to have an answer that isn't JSON fixed: Cancelled."""
     messages = build_messages(video, disc, context, translate)
+    if cancel is not None and cancel.is_set():
+        raise Cancelled("cancelled")
     if chat is ai.chat:
-        reply = ai.chat_json(messages, settings)
+        try:
+            reply = ai.chat_json(messages, settings, cancel=cancel)
+        except ai.Stopped:
+            raise Cancelled("cancelled") from None
     else:
         reply = chat(messages, settings)
     return parse_reply(reply, video, disc, model=ai.model_name(settings))

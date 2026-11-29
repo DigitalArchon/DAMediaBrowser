@@ -668,6 +668,8 @@ class TestTheDiscMenuTab:
         from mediabrowser.core import menu_chapters
 
         state = {"read": 0, "asked": 0, "error": None}
+        import threading
+        state["holding"] = threading.Event()
         disc = menu_chapters.DiscMenu(
             pages=[menu_chapters.MenuPage("00006.m2ts", False, 0, None)],
             buttons=[menu_chapters.ChapterButton(1, 0, None, b""),
@@ -680,8 +682,12 @@ class TestTheDiscMenuTab:
                 raise menu_chapters.MenuError(state["error"])
             return disc
 
-        def ask(video, disc, settings, context="", translate=True):
+        def ask(video, disc, settings, context="", translate=True, cancel=None):
             state["asked"] += 1
+            state["cancel"] = cancel
+            if state.get("hold"):
+                state["holding"].set()
+                state["hold"].wait(30)      # the server holds the request open
             chapters = [dict(c) for c in video["chapters"]]
             rows = []
             for i, (title, source, note) in enumerate([
@@ -727,7 +733,8 @@ class TestTheDiscMenuTab:
         dialog = dialog_for(window, video)
         dialog.menu_button.click()
         assert pump(app, lambda: dialog._menu_result is not None)
-        assert menu_stub == {"read": 1, "asked": 1, "error": None}
+        assert {key: menu_stub[key] for key in ("read", "asked", "error")} == {
+            "read": 1, "asked": 1, "error": None}
         assert dialog.table_caption.text() == (
             "Names from the disc's menu, read by claude-sonnet-5"
         )
@@ -768,6 +775,89 @@ class TestTheDiscMenuTab:
         assert pump(app, lambda: "Settings → AI" in dialog.menu_status.text())
         assert dialog.menu_status.text().startswith("2 button(s) on 1 menu page(s) play 2 of")
         assert menu_stub["asked"] == 0 and dialog.menu_button.isEnabled()
+
+    def test_stop_lets_go_of_a_reading_that_hasnt_come(
+        self, app, window, tmp_path, measured, no_searching, configured, menu_stub
+    ):
+        import threading
+
+        menu_stub["hold"] = threading.Event()
+        dialog = dialog_for(
+            window, file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0), kind="bluray")
+        )
+        try:
+            dialog.read_menu()
+            assert pump(app, menu_stub["holding"].is_set)
+            assert dialog.stop_menu_button.isVisibleTo(dialog)
+            assert not dialog.menu_button.isEnabled()
+            dialog.stop_menu()
+            assert menu_stub["cancel"].is_set(), "what the ask was handed is stopped"
+            assert dialog.menu_button.isEnabled()
+            assert not dialog.stop_menu_button.isVisibleTo(dialog)
+            assert dialog.menu_status.text() == "Stopped - nothing was applied."
+            menu_stub["hold"].set()
+            pump(app, lambda: False, 0.3)
+            assert dialog._menu_result is None and dialog.result() is None
+            assert dialog.menu_status.text() == "Stopped - nothing was applied."
+            # And it can be asked again, as before.
+            menu_stub["hold"] = None
+            dialog.read_menu()
+            assert pump(app, lambda: dialog._menu_result is not None)
+            assert menu_stub["read"] == 1 and menu_stub["asked"] == 2
+            assert not menu_stub["cancel"].is_set()
+            assert not dialog.stop_menu_button.isVisibleTo(dialog)
+        finally:
+            if menu_stub.get("hold"):
+                menu_stub["hold"].set()
+
+    def test_closing_the_dialog_stops_the_reading_too(
+        self, app, window, tmp_path, measured, no_searching, configured, menu_stub
+    ):
+        import threading
+
+        menu_stub["hold"] = threading.Event()
+        dialog = dialog_for(
+            window, file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0), kind="bluray")
+        )
+        try:
+            dialog.read_menu()
+            assert pump(app, menu_stub["holding"].is_set)
+            dialog.reject()
+            assert menu_stub["cancel"].is_set()
+        finally:
+            menu_stub["hold"].set()
+
+    def test_stop_while_the_menu_is_read_lets_go_of_it(
+        self, app, window, tmp_path, measured, no_searching, configured, menu_stub,
+        monkeypatch
+    ):
+        import threading
+
+        from mediabrowser.core import menu_chapters
+
+        reading, release, cancels = threading.Event(), threading.Event(), []
+
+        def read(video, progress_cb=None, cancel=None):
+            cancels.append(cancel)
+            reading.set()
+            release.wait(30)            # a disc that is slow to read
+            raise menu_chapters.Cancelled("cancelled")
+
+        monkeypatch.setattr(menu_chapters, "read", read)
+        dialog = dialog_for(
+            window, file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0), kind="bluray")
+        )
+        try:
+            dialog.read_menu()
+            assert pump(app, reading.is_set)
+            dialog.stop_menu()
+            assert cancels[0].is_set() and dialog.menu_button.isEnabled()
+            release.set()
+            pump(app, lambda: False, 0.3)
+            assert dialog.menu_status.text() == "Stopped - nothing was applied."
+            assert menu_stub["asked"] == 0
+        finally:
+            release.set()
 
     def test_no_menu_is_explained(
         self, app, window, tmp_path, measured, no_searching, configured, menu_stub
