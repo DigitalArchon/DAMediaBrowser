@@ -453,3 +453,41 @@ class TestADialogOnAVideo:
         with pytest.raises(audio_levels.Cancelled):
             audio_levels.read_levels(str(tmp_path / "x.mkv"), duration=100.0, cancel=cancel)
         assert time.monotonic() - start < 3
+
+
+class TestShowInFileManager:
+    def test_neither_the_folder_nor_the_file_manager_is_waited_on(self, app, monkeypatch):
+        from pathlib import Path
+
+        from mediabrowser.gui import reveal
+
+        def looked(self, *args, **kwargs):
+            raise AssertionError(f"looked at the disk for {self}")
+
+        monkeypatch.setattr(Path, "exists", looked)
+        monkeypatch.setattr(Path, "is_dir", looked)
+        opened = []
+        monkeypatch.setattr(reveal, "_open_folder", opened.append)
+        start = time.monotonic()
+        assert reveal.show_in_file_manager(
+            {"type": "file", "path": "/mnt/nas/Glass Harbor/Live/One.mkv"})
+        assert time.monotonic() - start < 1
+        reveal._waiting.clear()
+
+    def test_a_video_whose_library_isnt_connected_says_so(self, window, tmp_path,
+                                                          monkeypatch):
+        from mediabrowser.core import library, store
+        from mediabrowser.gui import reveal
+
+        root = tmp_path / "nas" / "Glass Harbor"
+        data = store.default_library(str(root))
+        data["videos"] = {"a": _video(root / "Live" / "One.mkv", "One")}
+        store.save_library(data)
+        window.show_libraries([str(root)])
+        window._presence = library.Presence(missing=frozenset({"a"}),
+                                            not_connected=(str(root),))
+        window._missing = {"a"}
+        monkeypatch.setattr(reveal, "show_in_file_manager",
+                            lambda video: pytest.fail("nothing to show"))
+        window.reveal_video("a")
+        assert "isn't connected" in window.status_label.text()

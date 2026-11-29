@@ -9,6 +9,7 @@ when, not what any of it means.
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 
@@ -3005,8 +3006,17 @@ class MainWindow(QMainWindow):
         video = self.data["videos"].get(video_id)
         if video is None:
             return
-        if not reveal.show_in_file_manager(video):
-            self._set_status("That folder is no longer there.", "warning")
+        # Whether the folder is there is as the last look found it: looking
+        # again would wait on a share that has gone.
+        if video_id in self._missing:
+            if not self._presence.connected(video["path"]):
+                self._set_status(f"{self._library_name(self._root_of(video_id))} isn't "
+                                 "connected - reconnect it to see its folders.", "warning")
+                return
+            if os.path.dirname(str(video["path"])) in self._presence.gone_folders:
+                self._set_status("That folder is no longer there.", "warning")
+                return
+        reveal.show_in_file_manager(video)
 
     def _count_under(self, folder) -> int:
         return sum(
