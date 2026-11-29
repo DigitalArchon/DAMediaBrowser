@@ -4,7 +4,7 @@
 # Build DA Media Browser as a single-file AppImage:
 #   dist/DAMediaBrowser-<version>-x86_64.AppImage
 #
-# Runs on any x86_64 Linux with bash, curl, dpkg-deb and sha256sum. Downloads
+# Runs on any x86_64 Linux with bash, curl and sha256sum. Downloads
 # (HTTPS only, each checked where a checksum can be pinned) are cached in
 # build/appimage/cache, so a rebuild after a code change is quick.
 #
@@ -362,11 +362,35 @@ log "X11 helper libraries (Debian 11)"
 # copies for everything Qt loads, libsystemd included.
 X11LIB="$APPDIR/usr/lib/x11"
 mkdir -p "$X11LIB" "$CACHE/debs"
+# A .deb is an ar archive whose data.tar.* holds its files. Unpacked by the
+# Python set up above rather than by dpkg-deb, which only Debian's family has:
+# the build runs on Arch and Fedora too (a lab host, or anyone checking a
+# release by building it).
+unpack_deb() {
+    "$PYTHON" -I -c '
+import io, sys, tarfile
+deb, into = sys.argv[1], sys.argv[2]
+with open(deb, "rb") as handle:
+    data = handle.read()
+if data[:8] != b"!<arch>\n":
+    sys.exit(deb + " is not a .deb")
+at = 8
+while at + 60 <= len(data):
+    name = data[at:at + 16].decode("ascii").strip().rstrip("/")
+    size = int(data[at + 48:at + 58].decode("ascii"))
+    if name.startswith("data.tar"):
+        with tarfile.open(fileobj=io.BytesIO(data[at + 60:at + 60 + size])) as tar:
+            tar.extractall(into, filter="tar")
+        sys.exit(0)
+    at += 60 + size + (size & 1)
+sys.exit(deb + ": no data.tar in it")
+' "$1" "$2"
+}
 for entry in "${DEBIAN_LIBS[@]}"; do
     read -r path sum <<<"$entry"
     deb="$CACHE/debs/$(basename "$path")"
     fetch "$DEBIAN_POOL/$path" "$deb" "$sum"
-    rm -rf "$CACHE/debs/x" && dpkg-deb -x "$deb" "$CACHE/debs/x"
+    rm -rf "$CACHE/debs/x" && unpack_deb "$deb" "$CACHE/debs/x"
     cp -a "$CACHE"/debs/x/usr/lib/x86_64-linux-gnu/*.so.* "$X11LIB/"
 done
 rm -rf "$CACHE/debs/x"
