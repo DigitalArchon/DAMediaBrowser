@@ -8,6 +8,13 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# Nor may a test reach the desktop of whoever runs the suite by way of its session bus:
+# the test asking the file manager to show a video (gui/reveal) had the real one try to
+# open "/mnt/nas/Glass Harbor/Live/One.mkv" on every run. The tests' session bus is an
+# address nothing answers on - one that names nothing, rather than none, so that no bus
+# is started for them either. Set before Qt or anything else first looks for it.
+os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/dev/null/no-session-bus-for-tests"
+
 import keyring  # noqa: E402
 import pytest  # noqa: E402
 from keyring.backend import KeyringBackend  # noqa: E402

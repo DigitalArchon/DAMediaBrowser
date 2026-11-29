@@ -464,15 +464,27 @@ class TestShowInFileManager:
         def looked(self, *args, **kwargs):
             raise AssertionError(f"looked at the disk for {self}")
 
-        monkeypatch.setattr(Path, "exists", looked)
-        monkeypatch.setattr(Path, "is_dir", looked)
         opened = []
         monkeypatch.setattr(reveal, "_open_folder", opened.append)
-        start = time.monotonic()
-        assert reveal.show_in_file_manager(
-            {"type": "file", "path": "/mnt/nas/Glass Harbor/Live/One.mkv"})
-        assert time.monotonic() - start < 1
+        # The disk is out of bounds only for the call: pytest itself looks at files
+        # to report a failure.
+        with monkeypatch.context() as during:
+            during.setattr(Path, "exists", looked)
+            during.setattr(Path, "is_dir", looked)
+            start = time.monotonic()
+            shown = reveal.show_in_file_manager(
+                {"type": "file", "path": "/mnt/nas/Glass Harbor/Live/One.mkv"})
+            took = time.monotonic() - start
         reveal._waiting.clear()
+        assert shown and took < 1
+        # No file manager was there to ask (conftest's session bus answers nobody), so
+        # the folder was opened - by the stand-in - and not the desktop's own.
+        assert opened == [Path("/mnt/nas/Glass Harbor/Live")]
+
+    def test_no_test_reaches_the_desktops_session_bus(self, app):
+        from PySide6.QtDBus import QDBusConnection
+
+        assert not QDBusConnection.sessionBus().isConnected()
 
     def test_a_video_whose_library_isnt_connected_says_so(self, window, tmp_path,
                                                           monkeypatch):
