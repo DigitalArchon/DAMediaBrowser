@@ -599,8 +599,8 @@ class TestStartFolders:
     def test_a_folder_that_answers(self, tmp_path):
         from mediabrowser.core import disk
 
-        assert disk.ask(tmp_path, 10) == (True, True)
-        assert disk.ask(tmp_path / "x.txt", 10) == (False, True)
+        assert disk.ask(tmp_path, 10) == (True, True, True)
+        assert disk.ask(tmp_path / "x.txt", 10) == (False, True, False)
 
     def test_a_folder_that_doesnt_answer_isnt_waited_on(self, tmp_path, monkeypatch):
         from mediabrowser.core import disk
@@ -618,7 +618,7 @@ class TestStartFolders:
         monkeypatch.setattr(disk, "remote", lambda path: True)
         monkeypatch.setattr(disk, "ask", lambda path, timeout: None)
         assert disk.start_folder("/mnt/nas/Exports") == str(Path.home())
-        monkeypatch.setattr(disk, "ask", lambda path, timeout: (True, True))
+        monkeypatch.setattr(disk, "ask", lambda path, timeout: (True, True, True))
         assert disk.start_folder("/mnt/nas/Exports") == "/mnt/nas/Exports"
         monkeypatch.setattr(disk, "remote",
                             lambda path: pytest.fail("a local folder isn't asked"))
@@ -649,3 +649,23 @@ class TestAddNetworkFolder:
             assert dialog.status.text() == ""
         finally:
             release.set()
+
+
+
+class TestCovers:
+    def test_a_video_on_a_share_that_has_dropped_isnt_marked_as_having_none(
+            self, tmp_path, monkeypatch):
+        from mediabrowser.core import artwork, config, disk
+
+        monkeypatch.setattr(config, "ARTWORK_DIR", tmp_path / "artwork")
+        gone = {"type": "file", "path": str(tmp_path / "nas" / "Live" / "One.mkv"),
+                "duration": 100.0}
+        assert artwork.find("aaaaaaaaaaaaaaaa", gone) is None
+        assert not artwork.is_resolved("aaaaaaaaaaaaaaaa")     # asked again later
+        # A file that is there and has none is marked, as before.
+        here = tmp_path / "Here.mkv"
+        here.write_bytes(b"not a video")
+        monkeypatch.setattr(disk, "there", lambda path: True)
+        assert artwork.find("bbbbbbbbbbbbbbbb", {"type": "file", "path": str(here),
+                                                 "duration": 100.0}) is None
+        assert artwork.is_resolved("bbbbbbbbbbbbbbbb")

@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import atomic, config, hostenv, netguard, outbound, privacy, procs
+from . import atomic, config, disk, hostenv, netguard, outbound, privacy, procs
 
 FFMPEG_TIMEOUT_SECONDS = 20
 FETCH_TIMEOUT_SECONDS = 15
@@ -143,7 +143,11 @@ def find(video_id: str, video: dict, release_id: str | None = None) -> Path | No
         work.unlink(missing_ok=True)
 
     target.unlink(missing_ok=True)
-    _miss_path(video_id).touch()
+    # No cover, for good - but only when the video could be looked at: one on
+    # a share that has dropped would otherwise be marked as having none, and
+    # not looked at again when the share is back.
+    if disk.there(source):
+        _miss_path(video_id).touch()
     return None
 
 

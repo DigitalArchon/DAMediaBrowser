@@ -32,7 +32,8 @@ _REMOTE = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "9p", "ceph", "glusterfs", "a
 _ASK = """\
 import json, os, sys
 path = sys.argv[1]
-print(json.dumps([os.path.isdir(path), os.path.isdir(os.path.dirname(path))]))
+print(json.dumps([os.path.isdir(path), os.path.isdir(os.path.dirname(path)),
+                  os.path.exists(path)]))
 """
 
 
@@ -74,15 +75,16 @@ def remote(path, mountinfo: str | None = None) -> bool:
     return kind != "fuseblk" and (kind in _REMOTE or family in _REMOTE)
 
 
-def ask(path, timeout: float) -> tuple[bool, bool] | None:
-    """(whether `path` is a folder, whether its parent is), asked without
-    waiting on the share; None when it didn't answer in `timeout` seconds."""
+def ask(path, timeout: float) -> tuple[bool, bool, bool] | None:
+    """(whether `path` is a folder, whether its parent is, whether it's
+    there at all), asked without waiting on the share; None when it didn't
+    answer in `timeout` seconds."""
     try:
         done = procs.run([sys.executable, "-I", "-S", "-X", "utf8", "-c", _ASK, str(path)],
                          capture_output=True, text=True, timeout=timeout,
                          stdin=subprocess.DEVNULL, env={})
-        is_dir, parent_is_dir = json.loads(done.stdout)
-        return bool(is_dir), bool(parent_is_dir)
+        is_dir, parent_is_dir, there = json.loads(done.stdout)
+        return bool(is_dir), bool(parent_is_dir), bool(there)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
 
@@ -101,3 +103,16 @@ def start_folder(folder) -> str:
     if found is None or not found[0]:
         return os.path.expanduser("~")
     return folder
+
+
+# How long a video on a network share is given to say it's there.
+THERE_SECONDS = 10.0
+
+
+def there(path) -> bool:
+    """Whether `path` is there - for a path on a network share, asked as
+    `ask` does, and False if the share doesn't answer."""
+    if not remote(path):
+        return os.path.exists(path)
+    found = ask(path, THERE_SECONDS)
+    return found is not None and found[2]
