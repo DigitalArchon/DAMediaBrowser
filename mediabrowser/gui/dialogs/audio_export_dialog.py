@@ -14,7 +14,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths, Qt
+from PySide6.QtCore import QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -44,6 +44,8 @@ FOLDER_SETTING = "audio_export_folder"
 FORMAT_SETTING = "audio_export_format"
 BITRATE_SETTING = "audio_export_opus_bitrate"
 OWN_FOLDER_SETTING = "audio_export_own_folder"
+# How long Stop is given to stop the export before the dialog closes anyway.
+LET_GO_SECONDS = 3
 
 NOTE = (
     "Each song is cut exactly where its chapter starts and ends, tagged with its "
@@ -75,6 +77,7 @@ class AudioExportDialog(QDialog):
         self._jobs: list = []
         self._cancel = threading.Event()
         self._running = False
+        self._let_go_of = False
         self.written: list[Path] = []
         settings = store.load_app_settings()
 
@@ -263,11 +266,15 @@ class AudioExportDialog(QDialog):
         self.status.setText(f"Exporting song {song} of {total}…")
 
     def _on_done(self, written) -> None:
+        if self._let_go_of:
+            return
         self._running = False
         self.written = list(written)
         self.accept()
 
     def _on_failed(self, message: str) -> None:
+        if self._let_go_of:
+            return
         self._running = False
         self.progress.hide()
         if self._cancel.is_set():
@@ -285,7 +292,18 @@ class AudioExportDialog(QDialog):
             # ones are kept.
             self._cancel.set()
             self.status.setText("Stopping…")
+            QTimer.singleShot(int(LET_GO_SECONDS * 1000), self._let_go)
             return
+        super().reject()
+
+    def _let_go(self) -> None:
+        """Stopping, and not stopped: ffmpeg is waiting on a share that has
+        gone, and can't be ended until it answers. The dialog closes anyway;
+        the half-written song goes when ffmpeg does."""
+        if not self._running:
+            return
+        self._running = False
+        self._let_go_of = True
         super().reject()
 
     def done(self, result: int) -> None:

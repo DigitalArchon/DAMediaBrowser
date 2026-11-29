@@ -341,12 +341,20 @@ def _run(args, src: Source, duration: float, cancel, progress_cb) -> None:
                     pass
         feeder = threading.Thread(target=feed, daemon=True)
         feeder.start()
-    cancelled = False
+    # Cancel is seen at once, not at ffmpeg's next line of progress: one
+    # reading from a share that has stalled prints none.
+    finished = threading.Event()
+
+    def watch():
+        while not finished.wait(0.1):
+            if cancel is not None and cancel.is_set():
+                proc.kill()
+                return
+
+    threading.Thread(target=watch, daemon=True).start()
     for raw in proc.stdout:
         line = raw.decode("utf-8", "replace")
         if cancel is not None and cancel.is_set():
-            cancelled = True
-            proc.kill()
             break
         if progress_cb and duration and line.startswith("out_time_us="):
             try:
@@ -355,11 +363,12 @@ def _run(args, src: Source, duration: float, cancel, progress_cb) -> None:
                 continue
             progress_cb(max(0.0, min(1.0, done / duration)))
     proc.wait()
+    finished.set()
     stop_feeding.set()
     if feeder is not None:
         feeder.join(timeout=5)
     drain.join(timeout=5)
-    if cancelled:
+    if cancel is not None and cancel.is_set():
         raise Cancelled("export cancelled")
     if proc.returncode != 0:
         message = b"".join(errors).decode("utf-8", "replace").strip()

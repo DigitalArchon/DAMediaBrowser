@@ -203,3 +203,51 @@ class TestARescanCancelled:
         assert not started.wait(0.3)
         assert not window._scanning
         assert "isn't connected" in window.status_label.text()
+
+
+class TestExportAudio:
+    def test_cancel_ends_ffmpeg_that_prints_nothing(self):
+        import sys
+
+        from mediabrowser.core import audio_export
+
+        cancel = threading.Event()
+        threading.Timer(0.2, cancel.set).start()
+        start = time.monotonic()
+        # As ffmpeg reading from a share that has stalled: no progress, ever.
+        with pytest.raises(audio_export.Cancelled):
+            audio_export._run([sys.executable, "-c", "import time; time.sleep(60)"],
+                              audio_export.Source(args=[]), 100.0, cancel, None)
+        assert time.monotonic() - start < 3
+
+    def test_the_dialog_closes_when_the_export_wont_stop(self, app, tmp_path, monkeypatch):
+        from PySide6.QtWidgets import QApplication, QDialog
+
+        from mediabrowser.core import audio_export
+        from mediabrowser.gui.dialogs import audio_export_dialog
+        from mediabrowser.gui.dialogs.audio_export_dialog import AudioExportDialog
+        from tests.test_audio_export import video
+        from tests.test_chapters_dialog import pump
+
+        release = threading.Event()
+
+        def export_songs(*args, **kwargs):
+            release.wait(30)     # ffmpeg waiting on a share that has gone
+            return []
+
+        monkeypatch.setattr(audio_export, "export_songs", export_songs)
+        monkeypatch.setattr(audio_export_dialog, "LET_GO_SECONDS", 0.2)
+        dialog = AudioExportDialog(None, "vid", video(), [0])
+        finished = []
+        dialog.finished.connect(finished.append)
+        dialog._run(dialog.plan(), audio_export.FLAC, False)
+        try:
+            dialog.reject()      # Esc, or the window's close button
+            assert dialog.status.text() == "Stopping…"
+            assert pump(QApplication.instance(), lambda: finished, 3)
+            assert finished == [QDialog.Rejected]
+            release.set()
+            pump(QApplication.instance(), lambda: False, 0.3)
+            assert finished == [QDialog.Rejected] and dialog.written == []
+        finally:
+            release.set()
