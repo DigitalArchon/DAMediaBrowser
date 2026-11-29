@@ -31,7 +31,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import bluray, hostenv
+from . import bluray, hostenv, procs
 
 TS_PACKET = 192  # a Blu-ray transport packet: 4-byte arrival stamp + 188
 IG_PIDS = range(0x1400, 0x1420)
@@ -517,7 +517,7 @@ PICTURE_TIMEOUT_SECONDS = 60
 def clip_seconds(path) -> float | None:
     """How long a clip is, by ffprobe."""
     try:
-        proc = subprocess.run(
+        proc = procs.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration",
              "-of", "default=nw=1:nk=1", str(path)],
             capture_output=True, text=True, timeout=PICTURE_TIMEOUT_SECONDS,
@@ -543,7 +543,7 @@ def background_frame(clip, width: int, height: int, at_seconds: float = 0.0) -> 
     seeks = ([at_seconds] if at_seconds >= 0.25 else []) + [None]
     for seek in seeks:
         try:
-            proc = subprocess.run(
+            proc = procs.run(
                 ["ffmpeg", "-v", "error", "-nostdin",
                  *(["-ss", f"{seek:.2f}"] if seek is not None else []), "-i", str(clip),
                  "-map", "0:v:0", "-frames:v", "1", "-vf", f"scale={width}:{height},setsar=1",
@@ -581,7 +581,7 @@ def picture(menu: Menu, rgba: bytes, background: bytes | None = None, crop=None,
             first = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", size, "-i", handle.name]
         else:
             first = ["-f", "lavfi", "-i", f"color=c=0x202020:s={size}:d=1"]
-        proc = subprocess.run(
+        proc = procs.run(
             ["ffmpeg", "-v", "error", "-nostdin", *first,
              "-f", "rawvideo", "-pix_fmt", "rgba", "-s", size, "-i", "pipe:0",
              "-filter_complex", ";".join(chain), "-frames:v", "1",
@@ -604,7 +604,7 @@ def picture(menu: Menu, rgba: bytes, background: bytes | None = None, crop=None,
 
 def has_video(path) -> bool:
     try:
-        proc = subprocess.run(
+        proc = procs.run(
             ["ffprobe", "-v", "error", "-select_streams", "v",
              "-show_entries", "stream=index", "-of", "csv=p=0", str(path)],
             capture_output=True, text=True, timeout=PICTURE_TIMEOUT_SECONDS,

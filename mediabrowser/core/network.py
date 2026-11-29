@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from . import hostenv
+from . import hostenv, procs
 
 NETWORK_SCHEMES = {
     "smb", "sftp", "ftp", "ftps", "dav", "davs", "webdav", "webdavs",
@@ -68,7 +68,7 @@ def run(args, timeout=QUERY_TIMEOUT_SECONDS):
     command or a timeout comes back as a failure rather than an exception.
     """
     try:
-        proc = subprocess.run(
+        proc = procs.run(
             args, capture_output=True, text=True, timeout=timeout,
             stdin=subprocess.DEVNULL,
             env=hostenv.host_env(),

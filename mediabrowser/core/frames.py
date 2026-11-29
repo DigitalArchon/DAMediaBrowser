@@ -21,7 +21,7 @@ import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
-from . import hostenv
+from . import hostenv, procs
 from .audio_levels import Cancelled
 
 FRAME_WIDTH = 512
@@ -141,17 +141,31 @@ def run_ffmpeg(args, feed=None, timeout: float = TIMEOUT_SECONDS) -> tuple[int |
     writer = threading.Thread(target=write, daemon=True) if feed else None
     if writer is not None:
         writer.start()
+    # Read on a thread of its own: killed at the timeout, ffmpeg closes its
+    # output at once - unless it is waiting on a share that has gone, which
+    # even a kill can't end until the share answers. Then it's left to it.
+    read: list[bytes] = []
+    reader = threading.Thread(target=lambda: read.append(proc.stdout.read()), daemon=True)
+    reader.start()
     try:
-        stdout = proc.stdout.read()
-        proc.wait()
+        reader.join(timeout + procs.END_SECONDS)
+        if reader.is_alive():
+            killed.set()
+            procs.end(proc, close=False)
+        else:
+            try:
+                proc.wait(procs.END_SECONDS)
+            except subprocess.TimeoutExpired:
+                killed.set()
+                procs.end(proc, close=False)
     finally:
         stop.set()
         timer.cancel()
         if writer is not None:
             writer.join(timeout=5)
-    if killed.is_set():
+    if killed.is_set() or not read:
         return None, b""
-    return proc.returncode, stdout
+    return proc.returncode, read[0]
 
 
 def grab_many(video: dict, times, progress_cb=None, cancel: threading.Event | None = None,

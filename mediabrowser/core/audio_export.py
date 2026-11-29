@@ -27,7 +27,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import atomic, chapter_export, frames, hostenv, safejson, utils
+from . import atomic, chapter_export, frames, hostenv, procs, safejson, utils
 
 FLAC = "flac"
 OPUS = "opus"
@@ -118,7 +118,7 @@ def existing(songs) -> list[Path]:
 def has_encoder(fmt: str) -> bool:
     """Whether this machine's ffmpeg can write `fmt`."""
     try:
-        proc = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"],
+        proc = procs.run(["ffmpeg", "-hide_banner", "-encoders"],
                               capture_output=True, text=True, timeout=20,
                               env=hostenv.host_env())
     except (OSError, subprocess.TimeoutExpired):
@@ -182,7 +182,7 @@ def audio_streams(video) -> list[dict]:
     if args is None:
         return []
     try:
-        proc = subprocess.run(
+        proc = procs.run(
             ["ffprobe", "-v", "error", "-select_streams", "a",
              "-show_entries", "stream=channels,sample_fmt", "-of", "json", *args],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,

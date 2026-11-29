@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import atomic, config, hostenv, netguard, outbound, privacy
+from . import atomic, config, hostenv, netguard, outbound, privacy, procs
 
 FFMPEG_TIMEOUT_SECONDS = 20
 FETCH_TIMEOUT_SECONDS = 15
@@ -266,7 +266,7 @@ def _rescale_bytes(data: bytes, target: Path) -> bool:
 
 def _run_ffmpeg(args) -> bool:
     try:
-        result = subprocess.run(
+        result = procs.run(
             ["ffmpeg", "-y", "-loglevel", "error", "-nostdin", *args],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

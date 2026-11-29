@@ -4,7 +4,7 @@
 import json
 import subprocess
 
-from . import hostenv, safejson
+from . import hostenv, procs, safejson
 
 
 class ProbeError(Exception):
@@ -41,8 +41,7 @@ def _run_ffprobe(args, cancel=None):
             waited += CANCEL_POLL_SECONDS
             cancelled = cancel is not None and cancel.is_set()
             if cancelled or waited >= TIMEOUT_SECONDS:
-                proc.kill()
-                proc.communicate()
+                procs.end(proc)
                 if cancelled:
                     raise Cancelled("cancelled") from None
                 raise ProbeError(f"ffprobe took longer than {TIMEOUT_SECONDS}s") from None

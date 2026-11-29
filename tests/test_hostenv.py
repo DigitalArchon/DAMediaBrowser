@@ -112,9 +112,10 @@ class TestEveryProgramStarted:
             for node in ast.walk(tree):
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                         and isinstance(node.func.value, ast.Name)
-                        and node.func.value.id == "subprocess"
-                        and node.func.attr in ("run", "Popen", "call", "check_call",
-                                               "check_output")
+                        and (node.func.value.id == "subprocess"
+                             and node.func.attr in ("run", "Popen", "call", "check_call",
+                                                    "check_output")
+                             or node.func.value.id == "procs" and node.func.attr == "run")
                         and not any(k.arg == "env" for k in node.keywords)):
                     missing.append(f"{path.name}:{node.lineno}")
         assert not missing

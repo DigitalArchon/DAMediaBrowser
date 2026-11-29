@@ -289,3 +289,73 @@ raise SystemExit(app._leave(3))
             capture_output=True, text=True, timeout=60,
             cwd=str(__import__("pathlib").Path(__file__).parent.parent))
         assert ended.stdout.strip() == "0"
+
+
+@pytest.fixture
+def unkillable(monkeypatch):
+    """Programs a kill doesn't end - as one waiting on a FUSE share that has
+    gone. Ended for real afterwards."""
+    import subprocess
+
+    from mediabrowser.core import procs
+
+    started = []
+    real_init = subprocess.Popen.__init__
+
+    def init(self, *args, **kwargs):
+        real_init(self, *args, **kwargs)
+        started.append(self)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", init)
+    monkeypatch.setattr(subprocess.Popen, "kill", lambda self: None)
+    monkeypatch.setattr(procs, "END_SECONDS", 0.2)
+    yield
+    monkeypatch.undo()
+    for proc in started:
+        proc.kill()
+        proc.wait(5)
+
+
+class TestAProgramThatWontEnd:
+    SLEEPER = ["-c", "import time; time.sleep(60)"]
+
+    def test_a_timeout_is_a_timeout(self, unkillable):
+        import subprocess
+        import sys
+
+        from mediabrowser.core import procs
+
+        start = time.monotonic()
+        with pytest.raises(subprocess.TimeoutExpired):
+            procs.run([sys.executable, *self.SLEEPER], timeout=0.3, capture_output=True,
+                      env=None)
+        assert time.monotonic() - start < 2
+
+    def test_a_frame_grab_gives_up(self, unkillable):
+        import sys
+
+        from mediabrowser.core import frames
+
+        start = time.monotonic()
+        assert frames.run_ffmpeg([sys.executable, *self.SLEEPER], timeout=0.3) == (None, b"")
+        assert time.monotonic() - start < 3
+
+    def test_ffprobe_gives_up(self, unkillable, monkeypatch):
+        import sys
+
+        from mediabrowser.core import ffprobe_chapters
+
+        monkeypatch.setattr(ffprobe_chapters, "TIMEOUT_SECONDS", 0.3)
+        start = time.monotonic()
+        with pytest.raises(ffprobe_chapters.ProbeError):
+            ffprobe_chapters._run_ffprobe([sys.executable, *self.SLEEPER])
+        assert time.monotonic() - start < 3
+
+    def test_a_program_that_ends_is_unchanged(self):
+        import sys
+
+        from mediabrowser.core import procs
+
+        done = procs.run([sys.executable, "-c", "import sys; print(sys.stdin.read() * 2)"],
+                         input="ab", capture_output=True, text=True, timeout=30)
+        assert (done.returncode, done.stdout) == (0, "abab\n")

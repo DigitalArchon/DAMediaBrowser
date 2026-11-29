@@ -17,7 +17,7 @@ import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from . import hostenv
+from . import hostenv, procs
 from .audio_levels import Cancelled
 
 # Seeks run this many at a time: each is mostly waiting on the disk or the
@@ -32,7 +32,7 @@ def brightness_at(path, seconds: float) -> float | None:
     """The brightness of the keyframe at or just after `seconds`, or None
     if there is no picture there (an audio-only file, or past the end)."""
     try:
-        proc = subprocess.run(
+        proc = procs.run(
             [
                 "ffmpeg", "-v", "error", "-nostdin", "-skip_frame", "nokey",
                 "-ss", f"{max(0.0, seconds):.2f}", "-i", str(path),
