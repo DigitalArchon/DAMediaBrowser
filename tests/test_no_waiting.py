@@ -491,3 +491,40 @@ class TestShowInFileManager:
                             lambda video: pytest.fail("nothing to show"))
         window.reveal_video("a")
         assert "isn't connected" in window.status_label.text()
+
+
+class TestResetChapters:
+    def test_the_file_is_read_on_a_worker(self, window, tmp_path, monkeypatch):
+        from PySide6.QtWidgets import QApplication
+
+        from mediabrowser.core import library, store
+        from mediabrowser.gui.main_window import MainWindow
+        from tests.test_chapters_dialog import pump
+
+        root = tmp_path / "Lantern Field"
+        data = store.default_library(str(root))
+        video = _video(root / "Live" / "One.mkv", "One")
+        video["chapter_origin"] = "edited"
+        data["videos"] = {"a": video}
+        store.save_library(data)
+        window.show_libraries([str(root)])
+        window.open_video("a")
+        release = threading.Event()
+
+        def original_chapters(video, minimum):
+            release.wait(30)     # from a share that has stalled
+            return [{"index": 0, "title": None, "start": 0.0, "end": 200.0,
+                     "source": "file"}]
+
+        monkeypatch.setattr(library, "original_chapters", original_chapters)
+        monkeypatch.setattr(MainWindow, "_ask", lambda self, *a: True)
+        start = time.monotonic()
+        try:
+            window.reset_chapters()
+            assert time.monotonic() - start < 1
+            assert window.data["videos"]["a"]["chapter_origin"] == "edited"
+            release.set()
+            assert pump(QApplication.instance(),
+                        lambda: "chapter_origin" not in window.data["videos"]["a"])
+        finally:
+            release.set()

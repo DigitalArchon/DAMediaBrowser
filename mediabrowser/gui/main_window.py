@@ -3124,14 +3124,23 @@ class MainWindow(QMainWindow):
             "edited here, and their names, will be lost.",
         ):
             return
-        try:
-            chapters = library.original_chapters(
-                current[1], self._lib(current[0])["settings"]["min_bluray_title_seconds"]
-            )
-        except Exception as exc:
-            plain.critical(self, "Reset failed", f"Couldn't read the chapters: {exc}")
+        video_id, video = current
+        minimum = self._lib(video_id)["settings"]["min_bluray_title_seconds"]
+        snapshot = dict(video)
+        # Read on a worker: from a share that has stalled, the read waits.
+        self._set_status(f"Reading {video['display_name']}'s own chapters…")
+        self._jobs.append(run_job(
+            self, lambda: library.original_chapters(snapshot, minimum),
+            on_done=lambda chapters: self._finish_chapters_reset(video_id, chapters),
+            on_failed=lambda message: plain.critical(
+                self, "Reset failed", f"Couldn't read the chapters: {message}"),
+        ))
+
+    def _finish_chapters_reset(self, video_id: str, chapters) -> None:
+        if self.data["videos"].get(video_id) is None:
             return
-        self._restructure(chapters, lambda old: old, None)
+        self._restructure(chapters, lambda old: old, None, video_id=video_id)
+        self._set_status("Chapters as the file has them.")
 
     def split_at_playhead(self) -> None:
         if self.editor.active():
