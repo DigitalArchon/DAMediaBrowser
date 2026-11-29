@@ -85,6 +85,7 @@ def sample(path, times, progress_cb=None, cancel: threading.Event | None = None)
 
 
 _cache: dict[tuple, dict[float, float]] = {}
+_latest: dict[str, object] = {}
 _cache_lock = threading.Lock()
 
 
@@ -92,10 +93,17 @@ def clear_cache() -> None:
     """Forget everything measured: all library data is being deleted."""
     with _cache_lock:
         _cache.clear()
+        _latest.clear()
 
 
 def _key(path, fingerprint, times):
     return (str(path), tuple(fingerprint) if fingerprint else None, tuple(times))
+
+
+def latest_fingerprint(path):
+    """The fingerprint `path` had when it was last sampled this session."""
+    with _cache_lock:
+        return _latest.get(str(path))
 
 
 def peek_cached(path, fingerprint, times):
@@ -114,4 +122,5 @@ def cached_sample(path, fingerprint, times, progress_cb=None, cancel=None):
     found = sample(path, times, progress_cb=progress_cb, cancel=cancel)
     with _cache_lock:
         _cache[key] = found
+        _latest[str(path)] = fingerprint
     return found

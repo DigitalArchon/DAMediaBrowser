@@ -14,6 +14,7 @@ output let go of, and the caller carries on.
 from __future__ import annotations
 
 import subprocess
+import threading
 
 # How long a program killed is waited for before it is left to it.
 END_SECONDS = 2.0
@@ -61,3 +62,23 @@ def run(args, *, timeout: float, input=None, capture_output: bool = False, stdin
     if check:
         done.check_returncode()
     return done
+
+
+def kill_when(proc: subprocess.Popen, cancel) -> threading.Event:
+    """Kill `proc` as soon as `cancel` is set - not when the caller next reads
+    its output: a program reading from a share that has stalled prints
+    nothing. Set the event returned once done with it."""
+    finished = threading.Event()
+
+    def watch():
+        while not finished.wait(0.1):
+            if cancel is not None and cancel.is_set():
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                return
+
+    if cancel is not None:
+        threading.Thread(target=watch, daemon=True, name="mediabrowser-cancel").start()
+    return finished

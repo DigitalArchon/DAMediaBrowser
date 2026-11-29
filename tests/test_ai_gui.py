@@ -781,3 +781,62 @@ class TestTheDiscMenuTab:
         dialog.read_menu()
         assert pump(app, lambda: "Java" in dialog.menu_status.text())
         assert dialog.menu_button.isEnabled() and dialog.result() is None
+
+
+class TestStoppingTheAsk:
+    def test_stop_lets_go_of_an_answer_that_hasnt_come(
+        self, app, window, tmp_path, measured, no_searching, configured, monkeypatch
+    ):
+        import threading
+
+        release, asked = threading.Event(), threading.Event()
+        cancels = []
+
+        def run(situation, settings, progress_cb=None, cancel=None, **kwargs):
+            cancels.append(cancel)
+            asked.set()
+            release.wait(30)        # the server holds the request open
+            return names_reply("Opening", "Lantern", "Harbor")(situation)
+
+        monkeypatch.setattr(ai_chapters, "run", run)
+        dialog = dialog_for(window, file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0)))
+        try:
+            dialog.ask_ai()
+            assert asked.wait(5)
+            assert dialog.stop_ai_button.isVisibleTo(dialog)
+            assert not dialog.ask_ai_button.isEnabled()
+            dialog.stop_ai()
+            assert cancels[0].is_set()
+            assert dialog.ask_ai_button.isEnabled()
+            assert not dialog.stop_ai_button.isVisibleTo(dialog)
+            assert dialog.ai_hint.text() == "Stopped - nothing was applied."
+            release.set()
+            pump(app, lambda: False, 0.3)
+            assert dialog._ai_result is None      # the late answer isn't taken
+            assert dialog.ai_hint.text() == "Stopped - nothing was applied."
+        finally:
+            release.set()
+
+    def test_closing_the_dialog_stops_the_ask_too(
+        self, app, window, tmp_path, measured, no_searching, configured, monkeypatch
+    ):
+        import threading
+
+        release, asked = threading.Event(), threading.Event()
+        cancels = []
+
+        def run(situation, settings, progress_cb=None, cancel=None, **kwargs):
+            cancels.append(cancel)
+            asked.set()
+            release.wait(30)
+            raise ai.AIError("too late")
+
+        monkeypatch.setattr(ai_chapters, "run", run)
+        dialog = dialog_for(window, file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0)))
+        try:
+            dialog.ask_ai()
+            assert asked.wait(5)
+            dialog.reject()
+            assert cancels[0].is_set()
+        finally:
+            release.set()

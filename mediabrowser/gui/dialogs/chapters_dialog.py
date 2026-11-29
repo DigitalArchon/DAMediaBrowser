@@ -305,6 +305,7 @@ class ChaptersDialog(QDialog):
         self._ai_job = None
         # Ask AI was pressed before the audio was measured: ask once it is.
         self._ai_waiting = False
+        self._ai_cancel: threading.Event | None = None
 
         # The disc's menu, once read, and the model's reading of it.
         self._disc_menu: menu_chapters.DiscMenu | None = None
@@ -464,6 +465,11 @@ class ChaptersDialog(QDialog):
         self.ask_ai_button = QPushButton("Ask AI")
         self.ask_ai_button.setObjectName("primaryButton")
         self.ask_ai_button.clicked.connect(self.ask_ai)
+        # While the model is asked: the request let go of, the dialog free again.
+        self.stop_ai_button = QPushButton("Stop")
+        self.stop_ai_button.setToolTip("Stop asking: nothing is applied")
+        self.stop_ai_button.clicked.connect(self.stop_ai)
+        self.stop_ai_button.hide()
         self.ai_settings_button = QPushButton("Settings…")
         self.ai_settings_button.setToolTip("The AI's key and model, and what may be sent")
         self.ai_settings_button.clicked.connect(lambda: self._open_settings())
@@ -488,6 +494,7 @@ class ChaptersDialog(QDialog):
         ai_ask_row.addWidget(self.ai_hint, 1)
         ai_ask_row.addWidget(self.ai_settings_button, 0, Qt.AlignTop)
         ai_ask_row.addWidget(self.ask_ai_button, 0, Qt.AlignTop)
+        ai_ask_row.addWidget(self.stop_ai_button, 0, Qt.AlignTop)
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
@@ -1029,8 +1036,10 @@ class ChaptersDialog(QDialog):
         return None
 
     def done(self, result: int) -> None:
-        # Closing stops any measuring still running for this dialog.
+        # Closing stops any measuring still running for this dialog, and any asking.
         self._cancel.set()
+        if self._ai_cancel is not None:
+            self._ai_cancel.set()
         super().done(result)
 
     # --- the tracklist ---------------------------------------------------
@@ -1461,6 +1470,7 @@ class ChaptersDialog(QDialog):
         situation = self._ai_situation() if configured else None
         busy = self._ai_job is not None or self._ai_waiting or self._figure_job is not None
         self.ask_ai_button.setEnabled(configured and situation is not None and not busy)
+        self.stop_ai_button.setVisible(self._ai_job is not None or self._ai_waiting)
         if self._private:
             self.ai_hint.setText("This video is private: the AI isn't used for it.")
             return
@@ -1510,7 +1520,8 @@ class ChaptersDialog(QDialog):
         self.progress.show()
         self.ai_hint.setText(f"Taking frames and asking {model}. This can take a minute.")
         self.ai_hint.setToolTip("")
-        cancel = self._cancel
+        # The ask's own: set by Stop, and by closing the dialog.
+        self._ai_cancel = cancel = threading.Event()
 
         self._asked_ai = True
 
@@ -1520,15 +1531,33 @@ class ChaptersDialog(QDialog):
                 progress_cb=lambda percent: progress_cb(str(percent)), cancel=cancel,
             )
 
+        def unless_stopped(handler):
+            return lambda value: None if cancel.is_set() else handler(value)
+
         self._ai_job = run_job(
             self, work, wants_progress=True,
-            on_progress=lambda text: self.progress.setValue(int(text)),
-            on_done=self._on_ai_done,
-            on_failed=self._on_ai_failed,
+            on_progress=unless_stopped(lambda text: self.progress.setValue(int(text))),
+            on_done=unless_stopped(self._on_ai_done),
+            on_failed=unless_stopped(self._on_ai_failed),
             purpose=self._purpose,
         )
         self._jobs.append(self._ai_job)
         self._update_ai_controls()
+
+    def stop_ai(self) -> None:
+        """Stop asking the model. What it is doing is called off where it can be
+        (frames still to take); a request already sent is let go of, and its
+        answer, if one comes, is thrown away."""
+        if self._ai_job is None and not self._ai_waiting:
+            return
+        if self._ai_cancel is not None:
+            self._ai_cancel.set()
+        self._ai_job = None
+        self._ai_waiting = False
+        self.progress.hide()
+        self._update_ai_controls()
+        self.ai_hint.setText("Stopped - nothing was applied.")
+        self.ai_hint.setToolTip("")
 
     def _on_ai_done(self, result) -> None:
         self._ai_job = None

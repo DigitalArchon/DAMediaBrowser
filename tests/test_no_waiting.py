@@ -411,3 +411,45 @@ class TestAStoredLibraryIsntLookedAt:
         here.mkdir()
         assert chapter_export.inside_library(here / "x.txt", [gone]) is None
         assert catalog.refused_destination(here / "c.json", [gone]) is None
+
+
+class TestADialogOnAVideo:
+    def test_what_was_measured_is_found_without_looking_at_the_file(
+            self, tmp_path, monkeypatch):
+        from mediabrowser.core import audio_levels, library
+        from mediabrowser.gui import audio_analysis
+
+        path = tmp_path / "Glass Harbor.mkv"
+        path.write_bytes(b"x")
+        levels = audio_levels.Levels(step=1.0, full=[0.0], bass=[0.0])
+        monkeypatch.setattr(audio_levels, "read_levels", lambda *a, **k: levels)
+        audio_levels.cached_levels(str(path), library.file_fingerprint(str(path)))
+
+        def looked(*args):
+            raise AssertionError("looked at the file")
+
+        monkeypatch.setattr(library, "file_fingerprint", looked)
+        video = {"type": "file", "path": str(path), "duration": 10.0}
+        assert audio_analysis.cached(video) is levels
+        assert audio_analysis.cached({**video, "path": str(tmp_path / "Other.mkv")}) is None
+        audio_levels.clear_cache()
+        assert audio_analysis.cached(video) is None
+
+    def test_cancel_ends_measuring_that_prints_nothing(self, tmp_path, monkeypatch):
+        import sys
+
+        from mediabrowser.core import audio_levels
+
+        real_popen = audio_levels.subprocess.Popen
+
+        def popen(command, **kwargs):
+            # ffmpeg reading from a share that has stalled: no progress, ever.
+            return real_popen([sys.executable, "-c", "import time; time.sleep(60)"], **kwargs)
+
+        monkeypatch.setattr(audio_levels.subprocess, "Popen", popen)
+        cancel = threading.Event()
+        threading.Timer(0.2, cancel.set).start()
+        start = time.monotonic()
+        with pytest.raises(audio_levels.Cancelled):
+            audio_levels.read_levels(str(tmp_path / "x.mkv"), duration=100.0, cancel=cancel)
+        assert time.monotonic() - start < 3

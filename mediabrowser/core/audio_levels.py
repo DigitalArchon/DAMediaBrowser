@@ -20,7 +20,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import hostenv
+from . import hostenv, procs
 
 STEP_SECONDS = 0.5
 BASS_CUTOFF_HZ = 150
@@ -128,11 +128,10 @@ def read_levels(path, duration=None, progress_cb=None, cancel: threading.Event |
         drain.start()
 
         last_percent = -1
+        finished = procs.kill_when(proc, cancel)
         for line in proc.stdout:
             if cancel is not None and cancel.is_set():
-                proc.kill()
-                proc.wait()
-                raise Cancelled("audio analysis cancelled")
+                break
             if progress_cb and duration and line.startswith("out_time_us="):
                 try:
                     done = int(line.split("=", 1)[1]) / 1_000_000
@@ -142,6 +141,10 @@ def read_levels(path, duration=None, progress_cb=None, cancel: threading.Event |
                 if percent != last_percent:
                     last_percent = percent
                     progress_cb(percent)
+        finished.set()
+        if cancel is not None and cancel.is_set():
+            procs.end(proc, close=False)
+            raise Cancelled("audio analysis cancelled")
         proc.wait()
         drain.join(timeout=5)
 
@@ -169,6 +172,7 @@ def read_levels(path, duration=None, progress_cb=None, cancel: threading.Event |
 # session - detect, then snap a tracklist - would be noticed. Keyed on the
 # file's size and mtime, so an edited file is measured again.
 _cache: dict[tuple, Levels] = {}
+_latest: dict[str, object] = {}
 _cache_lock = threading.Lock()
 
 
@@ -176,6 +180,7 @@ def clear_cache() -> None:
     """Forget everything measured: all library data is being deleted."""
     with _cache_lock:
         _cache.clear()
+        _latest.clear()
 
 
 def cached_levels(path, fingerprint, duration=None, progress_cb=None, cancel=None) -> Levels:
@@ -187,7 +192,16 @@ def cached_levels(path, fingerprint, duration=None, progress_cb=None, cancel=Non
     levels = read_levels(path, duration=duration, progress_cb=progress_cb, cancel=cancel)
     with _cache_lock:
         _cache[key] = levels
+        _latest[str(path)] = fingerprint
     return levels
+
+
+def latest_fingerprint(path):
+    """The fingerprint `path` had when it was last measured this session, so
+    a dialog can show what's measured without looking at the file: on a
+    share that has gone, that look would freeze it."""
+    with _cache_lock:
+        return _latest.get(str(path))
 
 
 def peek_cached(path, fingerprint) -> Levels | None:

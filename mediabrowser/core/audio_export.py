@@ -341,17 +341,7 @@ def _run(args, src: Source, duration: float, cancel, progress_cb) -> None:
                     pass
         feeder = threading.Thread(target=feed, daemon=True)
         feeder.start()
-    # Cancel is seen at once, not at ffmpeg's next line of progress: one
-    # reading from a share that has stalled prints none.
-    finished = threading.Event()
-
-    def watch():
-        while not finished.wait(0.1):
-            if cancel is not None and cancel.is_set():
-                proc.kill()
-                return
-
-    threading.Thread(target=watch, daemon=True).start()
+    finished = procs.kill_when(proc, cancel)
     for raw in proc.stdout:
         line = raw.decode("utf-8", "replace")
         if cancel is not None and cancel.is_set():
