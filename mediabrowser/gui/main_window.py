@@ -1246,20 +1246,63 @@ class MainWindow(QMainWindow):
         if new_root == store.as_stored(root):
             self._set_status(f"{sharing.name(root)} is there already.")
             return
-        found, looked = library.located(
-            store.load_library_for_root(root)["videos"].values(), root, new_root
+        # Looking for its videos there, and moving them, look at the new
+        # folder's disk for each: on a worker, as a scan is.
+        self._library_job(
+            f"Looking for {sharing.name(root)}'s videos in {sharing.name(new_root)}…",
+            lambda cancel: (library.located(
+                store.load_library_for_root(root)["videos"].values(), root, new_root),
+                sharing.locating(root, new_root)),
+            lambda found: self._confirm_locate(root, new_root, uri, *found),
+            "Couldn't look in that folder",
         )
+
+    def _confirm_locate(self, root: str, new_root: str, uri, located, detail: str) -> None:
+        found, looked = located
         title = (f"Move the library to “{sharing.name(new_root)}”?" if found or not looked
                  else f"None of the {looked} videos checked are in “{sharing.name(new_root)}” "
                       "- is it the right folder? Move the library there anyway?")
-        accepted, _ = self._confirm(
-            "Locate Moved Folder", title, sharing.locating(root, new_root), "Move Library"
-        )
+        accepted, _ = self._confirm("Locate Moved Folder", title, detail, "Move Library")
         if not accepted:
+            self._set_status("")
             return
-        library.relocate(root, new_root)
-        self.libraries.refresh()
-        self.rescan(new_root, network_uri=uri)
+
+        def moved(_data) -> None:
+            self.libraries.refresh()
+            self.rescan(new_root, network_uri=uri)
+
+        self._library_job(f"Moving {sharing.name(root)}…",
+                          lambda cancel: library.relocate(root, new_root, cancel),
+                          moved, "Couldn't move the library")
+
+    def _library_job(self, status: str, work, on_done, failed_title: str) -> None:
+        """`work(cancel)` on a worker, as a scan is: the other library actions
+        wait for it, and Cancel stops it - or, if it's waiting on a share
+        that has gone, lets go of it (_let_scan_go)."""
+        self._scanning = True
+        self._scan_cancel = cancel = threading.Event()
+        self._set_scan_controls(False)
+        self.progress.show()
+        self.cancel_scan_button.setEnabled(True)
+        self.cancel_scan_button.show()
+        self._set_status(status)
+
+        def done(result) -> None:
+            self._end_scan()
+            on_done(result)
+
+        def failed(message: str) -> None:
+            cancelled = cancel.is_set()
+            self._end_scan()
+            if cancelled:
+                self._set_status("Cancelled - nothing was changed.")
+                return
+            self._set_status(f"{failed_title} - nothing was changed.", "error")
+            self._warn(failed_title, message)
+
+        self._jobs.append(run_job(self, lambda: work(cancel),
+                                  on_done=self._for_scan(cancel, done),
+                                  on_failed=self._for_scan(cancel, failed)))
 
     def restore_library(self) -> None:
         """Bring a library back from a backup. Nothing here now is lost by
@@ -3430,17 +3473,21 @@ class MainWindow(QMainWindow):
         )
         if not folder:
             return
-        try:
-            data, changed = catalog.import_into(incoming, folder)
-        except catalog.CatalogError as exc:
-            plain.warning(self, "Import Catalog", str(exc))
-            return
-        self.load_root(data["settings"]["library_root"])
-        self._set_status(
-            f"Imported: {changed} video(s) named from the catalog made at {made_at}. "
-            "Rescanning for anything new…"
-        )
-        self.rescan()
+
+        def imported(result) -> None:
+            data, changed = result
+            self.load_root(data["settings"]["library_root"])
+            self._set_status(
+                f"Imported: {changed} video(s) named from the catalog made at {made_at}. "
+                "Rescanning for anything new…"
+            )
+            self.rescan()
+
+        # Finding the catalog's videos in the folder, and their ids there,
+        # looks at its disk for each: on a worker, as a scan is.
+        self._library_job("Importing the catalog…",
+                          lambda cancel: catalog.import_into(incoming, folder, cancel),
+                          imported, "Import Catalog")
 
     # --- identifying the library ---------------------------------------------
 

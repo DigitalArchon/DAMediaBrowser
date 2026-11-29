@@ -415,6 +415,11 @@ class TestTheWindow:
         monkeypatch.setattr(window, "rescan", lambda root, **k: scanned.append(root))
 
         window.locate_library(resolved(share))
+        # Looked for, and moved, on workers: the window waits for neither.
+        from PySide6.QtWidgets import QApplication
+
+        from tests.test_chapters_dialog import pump
+        assert pump(QApplication.instance(), lambda: scanned)
 
         assert confirmed == ["Move the library to “Music Videos”?"]
         assert scanned == [resolved(renamed)]

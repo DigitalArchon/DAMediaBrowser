@@ -203,10 +203,11 @@ def merge(current: dict, incoming: dict) -> int:
     return changed
 
 
-def import_into(incoming: dict, folder) -> tuple[dict, int]:
+def import_into(incoming: dict, folder, cancel=None) -> tuple[dict, int]:
     """Put an imported catalog onto `folder` of this device: moved onto it,
     and merged with this device's own catalog of it if there is one.
-    Returns (the catalog as stored, videos brought in or updated)."""
+    Returns (the catalog as stored, videos brought in or updated). Set,
+    `cancel` stops it before anything is saved (ScanCancelled)."""
     found = match(incoming, folder)
     if found is None:
         raise CatalogError(
@@ -219,5 +220,7 @@ def import_into(incoming: dict, folder) -> tuple[dict, int]:
         changed = merge(current, moved)
     else:
         current, changed = moved, len(moved["videos"])
+    if cancel is not None and cancel.is_set():
+        raise library.ScanCancelled()
     store.save_library(current)
     return current, changed

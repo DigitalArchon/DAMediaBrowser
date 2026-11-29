@@ -528,3 +528,49 @@ class TestResetChapters:
                         lambda: "chapter_origin" not in window.data["videos"]["a"])
         finally:
             release.set()
+
+
+class TestLocate:
+    @pytest.fixture
+    def moved(self, tmp_path, monkeypatch):
+        from mediabrowser.core import config, store
+
+        monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+        monkeypatch.setattr(config, "LIBRARIES_DIR", tmp_path / "data" / "libraries")
+        monkeypatch.setattr(config, "ARTWORK_DIR", tmp_path / "data" / "artwork")
+        old, new = tmp_path / "Old" / "Glass Harbor", tmp_path / "New" / "Glass Harbor"
+        data = store.default_library(str(old))
+        data["videos"] = {}
+        for name in ("One", "Two", "Three"):
+            video = _video(new / "Live" / f"{name}.mkv", name)
+            video["path"] = str(old / "Live" / f"{name}.mkv")
+            data["videos"][store.make_video_id("file", video["path"])] = video
+        store.save_library(data)
+        return str(old), str(new)
+
+    def test_the_new_ids_are_worked_out_before_the_store_is_locked(self, moved, monkeypatch):
+        from mediabrowser.core import library, store
+
+        real = store.make_video_id
+        held = []
+
+        def make_video_id(*args):
+            held.append(store._lock._is_owned())
+            return real(*args)
+
+        monkeypatch.setattr(store, "make_video_id", make_video_id)
+        old, new = moved
+        library.relocate(old, new)
+        assert held and not any(held)
+        assert len(store.load_library_for_root(new)["videos"]) == 3
+
+    def test_cancelled_nothing_moves(self, moved):
+        from mediabrowser.core import library, store
+        from mediabrowser.core.scanner import ScanCancelled
+
+        old, new = moved
+        cancel = threading.Event()
+        cancel.set()
+        with pytest.raises(ScanCancelled):
+            library.relocate(old, new, cancel)
+        assert store.has_library(old) and not store.has_library(new)

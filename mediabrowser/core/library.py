@@ -857,18 +857,40 @@ def _move_cover(old_id: str, new_id: str) -> None:
             source.replace(config.own(config.ARTWORK_DIR / name.replace(old_id, new_id, 1)))
 
 
-def _move_videos(videos: dict, old_root, new_root, move_artwork: bool) -> tuple[dict, dict]:
+def _move_videos(videos: dict, old_root, new_root, move_artwork: bool,
+                 ids: dict | None = None) -> tuple[dict, dict]:
     """Videos moved from under `old_root` to under `new_root`, by their new
-    ids, and {old id: new id}."""
+    ids, and {old id: new id}. `ids`: the new ids worked out already (see
+    _ids_at)."""
     moved, new_ids = {}, {}
     for old_id, video in videos.items():
         video = dict(video, path=moved_path(video["path"], old_root, new_root))
-        new_id = store.make_video_id(video["type"], video["path"], video.get("title_idx"))
+        new_id = (ids or {}).get(_id_key(video)) or store.make_video_id(
+            video["type"], video["path"], video.get("title_idx"))
         moved[new_id] = video
         new_ids[old_id] = new_id
         if move_artwork:
             _move_cover(old_id, new_id)
     return moved, new_ids
+
+
+def _id_key(video) -> tuple:
+    return (video["type"], video["path"], video.get("title_idx"))
+
+
+def _ids_at(videos, old_root, new_root, cancel=None) -> dict:
+    """Each video's id once moved to under `new_root`. An id is made from
+    the path resolved, a look at the disk for each video: worked out here,
+    before the store is locked for the move, so nothing else waits on it -
+    and Cancel is seen between them."""
+    ids = {}
+    for video in videos:
+        if cancel is not None and cancel.is_set():
+            raise ScanCancelled()
+        video = dict(video, path=moved_path(video["path"], old_root, new_root))
+        ids[_id_key(video)] = store.make_video_id(
+            video["type"], video["path"], video.get("title_idx"))
+    return ids
 
 
 def _move_meta(meta: dict, old_root, new_root, new_ids: dict) -> dict:
@@ -957,7 +979,7 @@ def relocation(old_root, new_root) -> tuple[str, str]:
     return outer, new_outer
 
 
-def relocate(old_root, new_root) -> dict:
+def relocate(old_root, new_root, cancel=None) -> dict:
     """Move a stored library to a new root folder: the same videos, found
     somewhere else. Returns the library as stored at `new_root`.
 
@@ -971,9 +993,14 @@ def relocate(old_root, new_root) -> dict:
     """
     new_root = str(Path(new_root).resolve())
     source, target = relocation(old_root, new_root)
+    ids = _ids_at(store.load_library_for_root(source)["videos"].values(), source, target,
+                  cancel)
+    if cancel is not None and cancel.is_set():
+        raise ScanCancelled()
 
     def move(bundle):
-        videos, new_ids = _move_videos(bundle["videos"], source, target, move_artwork=True)
+        videos, new_ids = _move_videos(bundle["videos"], source, target, move_artwork=True,
+                                       ids=ids)
         libraries = {}
         for meta in bundle["libraries"].values():
             meta = _move_meta(meta, source, target, new_ids)
