@@ -1241,8 +1241,8 @@ class MainWindow(QMainWindow):
             )
             if not path:
                 return
-        new_root = str(Path(path).resolve())
-        if new_root == str(Path(root).resolve()):
+        new_root = str(Path(path).resolve())       # just chosen: it answers
+        if new_root == store.as_stored(root):
             self._set_status(f"{sharing.name(root)} is there already.")
             return
         found, looked = library.located(

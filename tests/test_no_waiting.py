@@ -359,3 +359,55 @@ class TestAProgramThatWontEnd:
         done = procs.run([sys.executable, "-c", "import sys; print(sys.stdin.read() * 2)"],
                          input="ab", capture_output=True, text=True, timeout=30)
         assert (done.returncode, done.stdout) == (0, "abab\n")
+
+
+class TestAStoredLibraryIsntLookedAt:
+    """Forget, Locate, Delete Library Data, Reset, Restore Backups and the
+    exports name a library by its stored folder: resolving it again would
+    wait on a share that has gone."""
+
+    @pytest.fixture
+    def gone(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        from mediabrowser.core import config, store
+
+        monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+        monkeypatch.setattr(config, "LIBRARIES_DIR", tmp_path / "data" / "libraries")
+        root = tmp_path / "nas" / "Glass Harbor"
+        data = store.default_library(str(root))
+        data["videos"] = {"a": {"type": "file", "path": str(root / "One.mkv"),
+                                "display_name": "One", "chapters": []}}
+        store.save_library(data)
+        real = Path.resolve
+
+        def resolve(self, strict=False):
+            if store.is_under(str(self), str(root)):
+                raise AssertionError(f"looked at the disk for {self}")
+            return real(self, strict)
+
+        monkeypatch.setattr(Path, "resolve", resolve)
+        return str(root)
+
+    def test_what_forgetting_deleting_and_resetting_say(self, gone):
+        from mediabrowser.core import sharing
+
+        assert "1 video" in sharing.forgetting(gone)
+        assert "1 video" in sharing.erasing(gone)
+        assert sharing.shared_with(gone) == []
+
+    def test_a_backup_of_a_library_since_forgotten(self, gone, tmp_path):
+        from mediabrowser.core import sharing, store
+
+        forgotten = str(tmp_path / "nas" / "Glass Harbor" / "Old")
+        assert not store.has_library(forgotten)
+        sharing.backup_detail({"root": forgotten, "libraries": [forgotten], "videos": {},
+                               "reason": "", "when": 0})
+
+    def test_an_export_beside_a_library_on_a_share_that_has_gone(self, gone, tmp_path):
+        from mediabrowser.core import catalog, chapter_export
+
+        here = tmp_path / "Exports"
+        here.mkdir()
+        assert chapter_export.inside_library(here / "x.txt", [gone]) is None
+        assert catalog.refused_destination(here / "c.json", [gone]) is None

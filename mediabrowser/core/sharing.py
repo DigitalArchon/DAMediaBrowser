@@ -87,7 +87,7 @@ def adding(root) -> str | None:
 
 def forgetting(root) -> str:
     """What forgetting this library loses, and what other libraries keep."""
-    root = str(Path(root).resolve())
+    root = store.as_stored(root)
     plan = store.forget_plan(root)
     data = store.load_library_for_root(root)
     own = []
@@ -131,7 +131,7 @@ def forgetting(root) -> str:
 
 def shared_with(root) -> list[str]:
     """The other libraries that share some of this one's videos."""
-    root = str(Path(root).resolve())
+    root = store.as_stored(root)
     found = store.overlap(root)
     others = list(found["contains"])
     if found["within"]:
@@ -141,8 +141,8 @@ def shared_with(root) -> list[str]:
 
 def locating(old_root, new_root) -> str:
     """What Locate Moved Folder is about to do, and how sure it is."""
-    old_root = str(Path(old_root).resolve())
-    new_root = str(Path(new_root).resolve())
+    old_root = store.as_stored(old_root)
+    new_root = str(Path(new_root).resolve())  # just chosen: it answers
     source, target = library.relocation(old_root, new_root)
     data = store.load_library_for_root(source)
     found, looked = library.located(data["videos"].values(), source, target)
@@ -197,7 +197,7 @@ def backup_detail(backup: dict) -> str:
 
 def erasing(root) -> str:
     """What Delete Library Data deletes, counted - and what it doesn't."""
-    root = str(Path(root).resolve())
+    root = store.as_stored(root)
     plan = store.erase_plan(root)
     videos = plan["videos"].values()
     data = store.load_library_for_root(root)

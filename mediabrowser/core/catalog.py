@@ -23,6 +23,7 @@ merged with whatever that device has already scanned of the same folder.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -104,7 +105,7 @@ def refused_destination(path, library_roots) -> str | None:
     a catalog already."""
     target = Path(path).expanduser().resolve()
     for root in library_roots:
-        root = Path(root).resolve()
+        root = Path(os.path.abspath(root))      # as stored: see chapter_export
         if target == root or target.is_relative_to(root):
             return f"{target.parent} is inside the library {root}, which the app never writes to"
     if target.suffix.lower() != ".json":

@@ -19,6 +19,7 @@ never over a file that isn't the same kind of chapter file already.
 
 from __future__ import annotations
 
+import os
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePath
 
@@ -220,7 +221,10 @@ def inside_library(path, library_roots) -> str | None:
     """The library `path` is in, if it's in one."""
     target = Path(path).expanduser().resolve()
     for root in library_roots:
-        root_path = Path(root).resolve()
+        # As stored - resolved when it was: resolving it again would look at
+        # its folder, and one on a share that has gone would keep the export
+        # waiting, wherever it was going.
+        root_path = Path(os.path.abspath(root))
         if target == root_path or target.is_relative_to(root_path):
             return str(root_path)
     return None

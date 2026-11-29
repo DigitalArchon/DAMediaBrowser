@@ -92,7 +92,7 @@ def _normalize(data: dict) -> dict:
 
 
 def _file_for_root(root) -> Path:
-    digest = hashlib.sha1(_norm(root).encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha1(as_stored(root).encode("utf-8")).hexdigest()[:16]
     return config.LIBRARIES_DIR / f"{digest}.json"
 
 
@@ -166,14 +166,27 @@ def _norm(root) -> str:
     share that has gone each look can take a minute - or, mounted "hard",
     never come back. Loading or saving a library must not wait on its disk.
     """
+    stored = as_stored(root)
+    with _lock:
+        if any(stored in tree["libraries"] for tree in _trees()):
+            return stored
+    # Never with the lock held: the folder may be on a share that has gone,
+    # and every other look at the libraries would wait on it too.
+    return str(Path(root).resolve())
+
+
+def as_stored(root) -> str:
+    """A library's folder as it is stored, without looking at the disk: a
+    stored library's as it is, anything else made absolute and tidied (no
+    "..", no trailing "/") but its links as they are. For a folder that comes
+    from what is stored - the library list, a backup, a catalog: it was
+    resolved when it was first stored, and resolving it again would wait on
+    its share."""
     root = str(root)
     with _lock:
         if any(root in tree["libraries"] for tree in _trees()):
             return root
-    return str(Path(root).resolve())
-
-
-as_stored = _norm
+    return os.path.normpath(os.path.abspath(root))
 
 
 def _under(path, root) -> bool:
@@ -356,7 +369,7 @@ def restore_backup(path) -> list[str]:
         incoming = _tree_from_raw(_read_json(path), None)
         if incoming is None:
             raise ValueError(f"{Path(path).name} isn't a library backup")
-        root = _norm(incoming["root"])
+        root = as_stored(incoming["root"])
         trees = _trees()
         holder = _holder(trees, root)
         absorbed = []
@@ -388,8 +401,8 @@ def erase_plan(root) -> dict:
     folder, "libraries": it and those inside it, "shared_with": the library
     around it, whose copies go too, "backups": how many backups hold some
     of it}."""
+    root = _norm(root)
     with _lock:
-        root = _norm(root)
         tree = _holder(_trees(), root)
         if tree is None:
             return {"videos": {}, "libraries": [], "shared_with": None, "backups": 0}
@@ -426,8 +439,8 @@ def erase_library(root) -> list[str]:
     Only this app's records go. The library's folder and everything in it
     are never touched (config.own refuses anything outside the data folder).
     """
+    root = _norm(root)
     with _lock:
-        root = _norm(root)
         tree = _holder(_trees(), root)
         erased = list(_videos_of(tree, root)) if tree is not None else []
         if tree is not None:
@@ -515,8 +528,8 @@ def load_library_for_root(root) -> dict:
     with all that's known of them - from the library around it if it is
     nested in one, or from the libraries inside it it if holds some. A
     fresh empty one if the app has never seen the folder."""
+    root = _norm(root)
     with _lock:
-        root = _norm(root)
         trees = _trees()
         holder = _holder(trees, root)
         if holder is not None:
@@ -536,8 +549,8 @@ def load_library_for_root(root) -> dict:
 
 def has_library(root) -> bool:
     """Whether this folder is a library of its own (not only inside one)."""
+    root = as_stored(root)
     with _lock:
-        root = _norm(root)
         return any(root in tree["libraries"] for tree in _trees())
 
 
@@ -545,8 +558,8 @@ def save_library(data: dict) -> None:
     """Store a library: its settings, and each of its videos it changed
     since it was loaded - so another library's newer copy of a video the
     two share is never overwritten with this one's older copy."""
+    root = _norm(data["settings"]["library_root"])
     with _lock:
-        root = _norm(data["settings"]["library_root"])
         trees = _trees()
         tree = _holder(trees, root)
         absorbed = []
@@ -616,8 +629,8 @@ def overlap(root) -> dict:
     """How a folder about to be added meets the libraries there are:
     {"is_library": bool, "within": the library it's inside or None,
     "contains": [the outermost libraries inside it]}."""
+    root = _norm(root)
     with _lock:
-        root = _norm(root)
         trees = _trees()
         holder = _holder(trees, root)
         within = None
@@ -639,8 +652,8 @@ def forget_plan(root) -> dict:
     """What forgetting a library would do: {"videos": its videos,
     "lost": those no other library holds, which go with it, "kept_by":
     the libraries that keep the rest}."""
+    root = _norm(root)
     with _lock:
-        root = _norm(root)
         for tree in _trees():
             if root not in tree["libraries"]:
                 continue
@@ -664,8 +677,8 @@ def delete_library(root) -> None:
     libraries inside a forgotten one stand on their own. Media files are
     never touched, and the file as it was is kept in backups/.
     """
+    root = _norm(root)
     with _lock:
-        root = _norm(root)
         for tree in _trees():
             if root not in tree["libraries"]:
                 continue
@@ -698,8 +711,8 @@ def move_libraries(old_root, transform, prefer_incoming: bool = True) -> str:
     holding some - the moved libraries join it, a video both have keeping
     the moved copy unless the other is further along.
     """
+    old_root = _norm(old_root)
     with _lock:
-        old_root = _norm(old_root)
         trees = _trees()
         tree = _holder(trees, old_root)
         if tree is None or old_root not in tree["libraries"]:
@@ -712,7 +725,7 @@ def move_libraries(old_root, transform, prefer_incoming: bool = True) -> str:
             "videos": _videos_of(tree, old_root),
         })
         moved = transform(bundle)
-        new_root = _norm(moved["root"])
+        new_root = as_stored(moved["root"])
         if whole:
             _remove(tree)
         else:
@@ -742,8 +755,9 @@ def move_libraries(old_root, transform, prefer_incoming: bool = True) -> str:
 
 def outermost_library(root) -> str | None:
     """The outermost library of the tree a library is in."""
+    root = _norm(root)
     with _lock:
-        tree = _holder(_trees(), _norm(root))
+        tree = _holder(_trees(), root)
         return tree["root"] if tree is not None else None
 
 

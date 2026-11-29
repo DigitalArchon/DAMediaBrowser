@@ -938,7 +938,7 @@ def relocation(old_root, new_root) -> tuple[str, str]:
     another that turns up at the same place within a new parent - the NAS
     has a new address, or is mounted somewhere new - means the whole share
     moved: the outermost library moves too, when its videos are there."""
-    old_root, new_root = str(Path(old_root).resolve()), str(Path(new_root).resolve())
+    old_root, new_root = store.as_stored(old_root), str(Path(new_root).resolve())
     outer = store.outermost_library(old_root)
     if not outer or outer == old_root:
         return old_root, new_root
@@ -1031,7 +1031,7 @@ def reconnect(root, resolver) -> str:
     can't (network.resolve). A library not on a network share, or whose
     folder is already there, is returned untouched.
     """
-    root = str(Path(root).resolve())
+    root = store.as_stored(root)
     if Path(root).is_dir():
         return root
     uri = network_uri_for(root)
