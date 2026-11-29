@@ -996,8 +996,10 @@ isn't on What Was Sent. A link that isn't https isn't opened at all.
 is made: to whom, what it carried, how it travelled (in the clear over
 https, to a TEE model attested first, or sealed end to end), whether it went, and
 which window or run it was for — and for the AI, the words it was sent,
-the frames left out. Above the list it says where things can go from now
-on. The list is kept in memory only, and is gone when the app closes; the
+the frames left out. A request is listed the moment it goes, as waiting
+for its answer, and its row is brought up to date when the answer, a
+failure or Stop comes: one stopped says so, and whether it had gone.
+Above the list it says where things can go from now on. The list is kept in memory only, and is gone when the app closes; the
 app turns core dumps off as it starts, so a crash doesn't write it to disk.
 
 ## Another device
@@ -1139,7 +1141,7 @@ not bundled: they are the system's own.
 ## Development
 
 ```
-.venv/bin/python -m pytest      # 1,803 tests; Qt runs offscreen, no display needed
+.venv/bin/python -m pytest      # 1,819 tests; Qt runs offscreen, no display needed
 .venv/bin/ruff check .
 ```
 

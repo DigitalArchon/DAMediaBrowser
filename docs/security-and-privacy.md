@@ -439,7 +439,9 @@ NEAR AI, 0G, Tinfoil's router — beside its mark: *✓ TEE, verified · run by 
 - **Help → What Was Sent** lists every request since the app started, as it is made: to
   whom, what it carried, how it travelled (in the clear over https, to a TEE model
   attested first, or sealed end to end), whether it went, and which window or run it was
-  for — and for the AI, the words it was sent, the frames left out. An attestation is
+  for — and for the AI, the words it was sent, the frames left out. A request is listed
+  the moment it goes, as waiting, and its row is brought up to date when its answer,
+  failure or Stop comes; one stopped says so, and whether it had gone. An attestation is
   listed with what it attested. Above the list it says where things can go from now on.
   **Copy** puts the list on the clipboard; the list is kept in memory only.
 - **Every control that sends says where first**: Detect Chapters' buttons, Identify

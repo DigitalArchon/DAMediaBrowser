@@ -105,8 +105,15 @@ class NetworkStatus(QPushButton):
         where = entry.host or entry.service
         if entry.outcome == outbound.REFUSED:
             text = f"Refused, nothing sent: {where}"
+        elif entry.outcome == outbound.STOPPED_UNSENT:
+            text = f"Stopped, nothing sent: {where}"
+        elif entry.outcome == outbound.STOPPED:
+            text = f"Stopped, its answer not used: {where}"
         elif entry.outcome == outbound.FAILED:
             text = f"Couldn't reach {where}"
+        elif entry.outcome == outbound.WAITING:
+            text = (f"Checking the attestation with {where}…"
+                    if entry.protection == outbound.CHECK else f"Sending to {where}…")
         elif entry.protection == outbound.CHECK:
             text = f"Attestation checked with {where}"
         else:

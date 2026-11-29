@@ -4,9 +4,11 @@
 
 Settings → Privacy says what each service may be sent; this says what it
 was sent - which service, what it carried in words, how it travelled, and
-whether it went - from core.outbound's list, as each request is made. A
-request picked shows the rest: what it was for, the address, what an
-enclave proved, and for the AI, the words it was sent (the frames left out).
+whether it went - from core.outbound's list, as each request is made: listed
+as it goes, waiting, and its row brought up to date when its answer, failure
+or Stop comes. A request picked shows the rest: what it was for, the address,
+what an enclave proved, and for the AI, the words it was sent (the frames left
+out).
 
 The list is kept in memory only and is gone when the app closes: it names
 the videos, as the requests did. Copy puts it on the clipboard; Clear
@@ -49,13 +51,23 @@ HOW = {
     outbound.CLEAR: "over https",
     outbound.CHECK: "an attestation",
 }
-RESULT = {outbound.SENT: "sent", outbound.REFUSED: "refused", outbound.FAILED: "failed"}
+RESULT = {outbound.SENT: "sent", outbound.WAITING: "waiting…", outbound.REFUSED: "refused",
+          outbound.FAILED: "failed", outbound.STOPPED: "stopped",
+          outbound.STOPPED_UNSENT: "stopped, not sent"}
+# Said in full, below the list.
+RESULT_IN_FULL = {
+    outbound.WAITING: "waiting for its answer",
+    outbound.REFUSED: "refused, and nothing was sent",
+    outbound.STOPPED: "stopped while it was out",
+    outbound.STOPPED_UNSENT: "stopped, and nothing was sent",
+}
 # The stylesheet's semantic colours (style.qss).
 OK, WARNING, ERROR = QColor("#9ece6a"), QColor("#e0af68"), QColor("#f7768e")
 
 
 class _Bridge(QObject):
-    """Carries a new entry from whichever thread sent it to the GUI thread."""
+    """Carries an entry, new or brought up to date, from whichever thread sent it
+    to the GUI thread."""
 
     arrived = Signal(object)
 
@@ -78,9 +90,17 @@ def summary(entries) -> str:
         count = counts.get(protection, 0)
         if count:
             parts.append(f"{count} {one if count == 1 else many}")
-    refused = sum(1 for e in entries if e.outcome == outbound.REFUSED)
-    failed = sum(1 for e in entries if e.outcome == outbound.FAILED)
-    tail = [f"{refused} refused before anything was sent"] if refused else []
+    def count(outcome):
+        return sum(1 for e in entries if e.outcome == outcome)
+
+    waiting, refused, failed = (count(outbound.WAITING), count(outbound.REFUSED),
+                                count(outbound.FAILED))
+    stopped, unsent = count(outbound.STOPPED), count(outbound.STOPPED_UNSENT)
+    tail = [f"{waiting} waiting for an answer"] if waiting else []
+    tail += [f"{refused} refused before anything was sent"] if refused else []
+    tail += [f"{unsent} stopped before {'it was' if unsent == 1 else 'they were'} sent"] \
+        if unsent else []
+    tail += [f"{stopped} stopped while out"] if stopped else []
     tail += [f"{failed} failed"] if failed else []
     total = len(entries)
     text = f"{total} request{'s' if total != 1 else ''}: {', '.join(parts)}"
@@ -95,9 +115,7 @@ def describe(entry: outbound.Entry) -> str:
         lines.append(f"For: {entry.purpose}")
     lines.append(f"What: {entry.what}")
     lines.append(f"How: {entry.how}")
-    result = RESULT.get(entry.outcome, entry.outcome)
-    if entry.outcome == outbound.REFUSED:
-        result += ", and nothing was sent"
+    result = RESULT_IN_FULL.get(entry.outcome) or RESULT.get(entry.outcome, entry.outcome)
     lines.append(f"Result: {result}" + (f" - {entry.detail}" if entry.detail else ""))
     if entry.content:
         lines += ["", "What it carried, the frames left out:", entry.content]
@@ -110,7 +128,7 @@ class SentDialog(QDialog):
         self.setWindowTitle("What Was Sent")
         self.resize(900, 600)
         self._entries: list[outbound.Entry] = []
-        self._shown: set[int] = set()     # their seqs
+        self._shown: dict[int, QTreeWidgetItem] = {}     # their rows, by seq
 
         intro = QLabel(INTRO)
         intro.setObjectName("hintLabel")
@@ -201,45 +219,59 @@ class SentDialog(QDialog):
         self.update_allowed()
         self.tree.clear()
         self._entries = []
-        self._shown = set()
+        self._shown = {}
         for entry in outbound.entries():
             self._add(entry)
         self._update_summary()
 
     @Slot(object)
     def _arrived(self, entry) -> None:
-        # Told of across threads, so late: one listed already, by a reload
-        # since, or one from before the list was cleared, isn't listed again.
-        if entry.seq in self._shown or entry.seq <= outbound.cleared_through():
+        # Told of across threads, so late: one from before the list was cleared
+        # isn't listed again; one listed already is brought up to date - unless what
+        # is shown is newer (a reload since read the list after this news).
+        if entry.seq <= outbound.cleared_through():
             return
-        self._add(entry)
+        item = self._shown.get(entry.seq)
+        if item is None:
+            self._add(entry)
+        else:
+            index = item.data(0, Qt.UserRole)
+            if self._entries[index].outcome != outbound.WAITING:
+                return
+            self._entries[index] = entry
+            self._fill(item, entry)
+            if self.tree.currentItem() is item:
+                self._show(item)
         self._update_summary()
 
     def _add(self, entry: outbound.Entry) -> None:
         self._entries.append(entry)
-        self._shown.add(entry.seq)
         item = QTreeWidgetItem([
-            time.strftime("%H:%M:%S", time.localtime(entry.when)),
-            entry.service,
-            entry.what,
-            HOW.get(entry.protection, entry.protection),
-            RESULT.get(entry.outcome, entry.outcome),
-        ])
+            time.strftime("%H:%M:%S", time.localtime(entry.when)), entry.service, "", "", ""])
+        self._shown[entry.seq] = item
         item.setData(0, Qt.UserRole, len(self._entries) - 1)
+        self._fill(item, entry)
+        self.tree.addTopLevelItem(item)
+
+    def _fill(self, item: QTreeWidgetItem, entry: outbound.Entry) -> None:
+        """The row as the entry has it now: its time stays when it went."""
+        item.setText(2, entry.what)
+        item.setText(3, HOW.get(entry.protection, entry.protection))
+        item.setText(4, RESULT.get(entry.outcome, entry.outcome))
         # What was sent names videos and files, and a detail can quote a server's words.
         item.setToolTip(2, tooltip(entry.what))
         item.setToolTip(3, tooltip(entry.how))
-        if entry.detail:
-            item.setToolTip(4, tooltip(entry.detail))
+        item.setToolTip(4, tooltip(entry.detail) if entry.detail else "")
         if entry.protection == outbound.SEALED:
             item.setForeground(3, QBrush(OK))
         elif entry.protection == outbound.TEE:
             item.setForeground(3, QBrush(WARNING))
-        if entry.outcome == outbound.REFUSED:
+        if entry.outcome in (outbound.REFUSED, outbound.STOPPED, outbound.STOPPED_UNSENT):
             item.setForeground(4, QBrush(WARNING))
         elif entry.outcome == outbound.FAILED:
             item.setForeground(4, QBrush(ERROR))
-        self.tree.addTopLevelItem(item)
+        else:
+            item.setData(4, Qt.ForegroundRole, None)
 
     def _update_summary(self) -> None:
         self.summary.setText(summary(self._entries))

@@ -2550,8 +2550,9 @@ class ShortfallsSayWhatTheyCost(unittest.TestCase):
         from mediabrowser.core import ai, outbound
         session = PrivacySession(API_URL, "k", TEXT,
                                  tee_factory=FakeNanoGpt(aci="bound").tee_client)
-        with mock.patch.object(outbound, "record") as record:
-            session.listener = ai._attestation_listener(session)
-            session.ensure()
-        said = record.call_args.args[-1]
+        session.listener = ai._attestation_listener(session)
+        session.ensure()
+        (entry,) = outbound.entries()
+        self.assertEqual(entry.outcome, outbound.SENT)
+        said = entry.detail
         self.assertIn("GPUs not tied to the quote: NVIDIA vouches", said)

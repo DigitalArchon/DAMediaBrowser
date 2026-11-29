@@ -243,26 +243,27 @@ def _get(path: str, params: dict, key: str | None = None,
         wait = _MIN_INTERVAL - (time.monotonic() - _last_request_time)
         if wait > 0:
             time.sleep(wait)
+        entry = outbound.begin("setlist.fm", url, what, outbound.CLEAR, HOW)
         try:
             with netguard.urlopen(request, TIMEOUT_SECONDS) as response:
                 body = netguard.read_body(response)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
-                outbound.record("setlist.fm", url, what, outbound.CLEAR, HOW,
-                                detail="nothing found")
+                outbound.finish(entry, detail="nothing found")
                 return None
-            outbound.record("setlist.fm", url, what, outbound.CLEAR, HOW, outbound.FAILED,
-                            _http_error(exc))
+            outbound.finish(entry, outbound.FAILED, _http_error(exc))
             raise SetlistError(_http_error(exc)) from exc
         except (urllib.error.URLError, OSError) as exc:
             refused = isinstance(exc, netguard.REFUSALS)
-            outbound.record("setlist.fm", url, what, outbound.CLEAR, HOW,
-                            outbound.REFUSED if refused else outbound.FAILED,
+            outbound.finish(entry, outbound.REFUSED if refused else outbound.FAILED,
                             netguard.reason(exc))
             raise SetlistError(netguard.reason(exc)) from exc
+        except Exception as exc:  # http.client's own, say: listed, and on as before
+            outbound.finish(entry, outbound.FAILED, f"{type(exc).__name__}: {exc}")
+            raise
         finally:
             _last_request_time = time.monotonic()
-    outbound.record("setlist.fm", url, what, outbound.CLEAR, HOW)
+    outbound.finish(entry)
     try:
         return safejson.loads(body.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:

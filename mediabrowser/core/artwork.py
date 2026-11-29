@@ -228,16 +228,19 @@ def _from_cover_art_archive(release_id, target: Path) -> bool:
     # the pictures: every step of the way is held to netguard's rules.
     how = ("Over https to coverartarchive.org and the Internet Archive, which can "
            "read which release was asked for")
+    entry = outbound.begin("Cover Art Archive", url, what, outbound.CLEAR, how)
     try:
         with netguard.urlopen(request, FETCH_TIMEOUT_SECONDS) as response:
             data = response.read(MAX_COVER_BYTES + 1)
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
         refused = isinstance(exc, netguard.REFUSALS)
-        outbound.record("Cover Art Archive", url, what, outbound.CLEAR, how,
-                        outbound.REFUSED if refused else outbound.FAILED,
+        outbound.finish(entry, outbound.REFUSED if refused else outbound.FAILED,
                         netguard.reason(exc))
         return False
-    outbound.record("Cover Art Archive", url, what, outbound.CLEAR, how)
+    except Exception as exc:  # http.client's own, say: listed, and on as before
+        outbound.finish(entry, outbound.FAILED, f"{type(exc).__name__}: {exc}")
+        raise
+    outbound.finish(entry)
     if len(data) > MAX_COVER_BYTES:
         return False
     # Whatever the archive served, normalise it to the cache's own shape.

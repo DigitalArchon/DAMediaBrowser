@@ -71,6 +71,8 @@ def _get_in_turn(path: str, params: dict, fmt: str) -> dict:
     url = f"{config.MUSICBRAINZ_BASE_URL}/{path}?{query}"
     req = urllib.request.Request(url, headers={"User-Agent": config.MUSICBRAINZ_USER_AGENT})
     what = _what(path, params)
+    # Listed as it goes, waiting; its outcome when it comes.
+    entry = outbound.begin("MusicBrainz", url, what, outbound.CLEAR, HOW)
 
     try:
         try:
@@ -88,13 +90,15 @@ def _get_in_turn(path: str, params: dict, fmt: str) -> dict:
                 body = netguard.read_body(resp)
     except (urllib.error.URLError, OSError) as exc:
         refused = isinstance(exc, netguard.REFUSALS)
-        outbound.record("MusicBrainz", url, what, outbound.CLEAR, HOW,
-                        outbound.REFUSED if refused else outbound.FAILED,
+        outbound.finish(entry, outbound.REFUSED if refused else outbound.FAILED,
                         netguard.reason(exc))
         raise MusicBrainzError(netguard.reason(exc)) from exc
+    except Exception as exc:  # http.client's own, say: listed, and on as before
+        outbound.finish(entry, outbound.FAILED, f"{type(exc).__name__}: {exc}")
+        raise
     finally:
         _last_request_time = time.monotonic()
-    outbound.record("MusicBrainz", url, what, outbound.CLEAR, HOW)
+    outbound.finish(entry)
 
     try:
         if fmt == "xml":

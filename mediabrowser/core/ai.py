@@ -250,7 +250,7 @@ class Stopped(AIError):
 
 
 # What Was Sent's word for a request Stop kept from going.
-STOPPED = "Stopped before it was sent: nothing of it went."
+STOPPED = outbound.STOPPED_BEFORE
 
 
 def _unless_stopped(cancel, service: str, url: str, what: str, protection: str,
@@ -261,8 +261,8 @@ def _unless_stopped(cancel, service: str, url: str, what: str, protection: str,
     a Stop pressed then said "nothing was applied" in Detect Chapters, and the frames
     and the prompt went all the same once the attestation was done."""
     if cancel is not None and cancel.is_set():
-        outbound.record(service, url, what, protection, "Not sent", outbound.REFUSED,
-                        STOPPED, text)
+        outbound.record(service, url, what, protection, "Not sent",
+                        outbound.STOPPED_UNSENT, STOPPED, text)
         raise Stopped(STOPPED)
 
 
@@ -501,15 +501,17 @@ class _ListedLookups(netguard.Session):
     def request(self, method, url, *args, **kwargs):
         if not str(url).startswith(private_ai.SESSION_RECORDS):
             return super().request(method, url, *args, **kwargs)
+        entry = outbound.begin("RedPill", url, self.WHAT, outbound.CLEAR, self.HOW)
         try:
             response = super().request(method, url, *args, **kwargs)
         except netguard.RequestError as exc:
             refused = isinstance(exc.__cause__, netguard.REFUSALS)
-            outbound.record("RedPill", url, self.WHAT, outbound.CLEAR, self.HOW,
-                            outbound.REFUSED if refused else outbound.FAILED, str(exc))
+            outbound.finish(entry, outbound.REFUSED if refused else outbound.FAILED, str(exc))
             raise
-        outbound.record("RedPill", url, self.WHAT, outbound.CLEAR, self.HOW, outbound.SENT,
-                        f"HTTP {response.status_code}")
+        except Exception as exc:  # listed, then on as before
+            outbound.finish(entry, outbound.FAILED, f"{type(exc).__name__}: {exc}")
+            raise
+        outbound.finish(entry, outbound.SENT, f"HTTP {response.status_code}")
         return response
 
 
@@ -1347,18 +1349,22 @@ def chat(messages, settings: dict, *, json_reply: bool = True, online: bool = Fa
     where, protection = destination(settings, online)
     what = _what(text, pictures, body["model"])
     _unless_stopped(cancel, _service(url), url, what, protection, text)
+    # Listed as it goes, waiting: its outcome - or Stop - when it comes.
+    entry = outbound.begin(_service(url), url, what, protection, f"Sends it {where}", text,
+                           stop=cancel)
     try:
         reply = _request(url, settings[SETTING_KEY], body)
         answer = reply_text(reply)
     except AIError as exc:
         refused = isinstance(exc, Refused)
-        outbound.record(_service(url), url, what, protection, f"Sends it {where}",
-                        outbound.REFUSED if refused else outbound.FAILED, str(exc), text)
+        outbound.finish(entry, outbound.REFUSED if refused else outbound.FAILED, str(exc))
         if online and "web search provider" in str(exc).lower():
             raise SearchUnavailable(str(exc)) from exc
         raise
-    outbound.record(_service(url), url, what, protection, f"Sent it {where}",
-                    content=text)
+    except Exception as exc:  # listed, then on as before
+        outbound.finish(entry, outbound.FAILED, f"{type(exc).__name__}: {exc}")
+        raise
+    outbound.finish(entry, how=f"Sent it {where}")
     return answer
 
 
@@ -1378,6 +1384,8 @@ def _anthropic_chat(body: dict, messages, settings: dict, cancel=None) -> str:
     if body.get("reasoning_effort"):
         payload["reasoning"] = {"effort": body["reasoning_effort"]}
     _unless_stopped(cancel, service, url, what, protection, text)
+    entry = outbound.begin(service, url, what, protection, f"Sends it {where}", text,
+                           stop=cancel)
     try:
         client = anthropic.AnthropicClient(url, settings[SETTING_KEY], session=netguard.Session(),
                                            request_timeout=TIMEOUT_SECONDS)
@@ -1388,10 +1396,12 @@ def _anthropic_chat(body: dict, messages, settings: dict, cancel=None) -> str:
         message = private_ai.unsealed_words(str(exc), 500) if not isinstance(exc, AIError) \
             else str(exc)
         refused = "nothing was sent" in message.lower() or "not https" in message.lower()
-        outbound.record(service, url, what, protection, f"Sends it {where}",
-                        outbound.REFUSED if refused else outbound.FAILED, message, text)
+        outbound.finish(entry, outbound.REFUSED if refused else outbound.FAILED, message)
         raise (Refused if refused else AIError)(message) from exc
-    outbound.record(service, url, what, protection, f"Sent it {where}", content=text)
+    except Exception as exc:  # listed, then on as before
+        outbound.finish(entry, outbound.FAILED, f"{type(exc).__name__}: {exc}")
+        raise
+    outbound.finish(entry, how=f"Sent it {where}")
     return answer
 
 
@@ -1474,23 +1484,33 @@ def _attestation_listener(session: private_ai.PrivacySession):
     """What a session's attestations are listed as: where the checks went,
     and what they found. They carry nothing about the videos."""
 
+    under_way = []         # the attestation listed as it began, waiting for its end
+
+    def listed(outcome, said):
+        if under_way:
+            outbound.finish(under_way.pop(), outcome, said)
+        else:   # one the sealed client made by itself, told of once it was done
+            outbound.record(
+                _service(session.api_url), session.api_url,
+                f"an attestation of {session.model}'s enclave",
+                outbound.CHECK, _checked_with(session), outcome, said)
+
     def heard(event, detail):
-        if event == "attested":
+        if event == "attesting":
+            under_way.append(outbound.begin(
+                _service(session.api_url), session.api_url,
+                f"an attestation of {session.model}'s enclave",
+                outbound.CHECK, _checked_with(session)))
+        elif event == "attested":
             text, tone = private_ai.attestation_label(detail)
             # What was attested first, and what it leaves to someone's word.
             what = private_ai.what_was_attested(detail)
             # And what each shortfall costs, as every DA app says it (shortfall_tips).
-            outbound.record(
-                _service(session.api_url), session.api_url,
-                f"an attestation of {session.model}'s enclave",
-                outbound.CHECK, _checked_with(session), outbound.SENT,
-                " ".join(part for part in (f"{text}.", what, detail.detail,
-                                           *private_ai.shortfall_tips(detail)) if part))
+            listed(outbound.SENT,
+                   " ".join(part for part in (f"{text}.", what, detail.detail,
+                                              *private_ai.shortfall_tips(detail)) if part))
         elif event == "refused":
-            outbound.record(
-                _service(session.api_url), session.api_url,
-                f"an attestation of {session.model}'s enclave",
-                outbound.CHECK, _checked_with(session), outbound.REFUSED, str(detail))
+            listed(outbound.REFUSED, str(detail))
 
     return heard
 
@@ -1583,6 +1603,9 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
             return f"{verb} {where}"
         return f"Sent it {where}: {private_ai.sent_label(checked[0])[0]}"
 
+    # Listed as it goes, waiting: its outcome - or Stop - when it comes.
+    entry = outbound.begin(service, session.api_url, what, protection, how("Sends it"), text,
+                           stop=cancel)
     try:
         if sealed:
             answer = _sealed_chat(body, session, mine)
@@ -1597,25 +1620,24 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
             answer = _answer_of(result)
     except private_ai.PrivacyError as exc:
         refused = "nothing was sent" in str(exc).lower()
-        outbound.record(service, session.api_url, what, protection, how("Sends it"),
-                        outbound.REFUSED if refused else outbound.FAILED, str(exc), text)
+        outbound.finish(entry, outbound.REFUSED if refused else outbound.FAILED, str(exc),
+                        how=how("Sends it"))
         raise (Refused if refused else AIError)(
             f"{exc}. Privacy Mode: nothing was sent in the clear") from exc
     except AIError as exc:
-        outbound.record(service, session.api_url, what, protection, how("Sends it"),
-                        outbound.REFUSED if isinstance(exc, Refused) else outbound.FAILED,
-                        str(exc), text)
+        outbound.finish(entry, outbound.REFUSED if isinstance(exc, Refused) else outbound.FAILED,
+                        str(exc), how=how("Sends it"))
         raise
     except Exception as exc:  # noqa: BLE001 - listed, then said, whatever it was
-        outbound.record(service, session.api_url, what, protection, how("Sends it"),
-                        outbound.FAILED, f"{type(exc).__name__}: {exc}", text)
+        outbound.finish(entry, outbound.FAILED, f"{type(exc).__name__}: {exc}",
+                        how=how("Sends it"))
         raise AIError(f"the private request failed: {exc}") from exc
     receipt = mine[-1] if mine else None
-    outbound.record(service, session.api_url, what, protection, how("Sent it"),
-                    outbound.SENT,
+    outbound.finish(entry, outbound.SENT,
                     f"{private_ai.attestation_label(attestation)[0]}; reply: "
                     f"{private_ai.receipt_label(receipt)[0]}. "
-                    f"{private_ai.receipt_tip(receipt, private_ai.relay_of(session))}", text)
+                    f"{private_ai.receipt_tip(receipt, private_ai.relay_of(session))}",
+                    how=how("Sent it"))
     return answer
 
 

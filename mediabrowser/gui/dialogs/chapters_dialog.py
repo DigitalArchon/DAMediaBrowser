@@ -74,6 +74,7 @@ from mediabrowser.core import (
     methods,
     musicbrainz,
     naming,
+    outbound,
     privacy,
     private_ai,
     proposal,
@@ -270,7 +271,9 @@ class ChaptersDialog(QDialog):
         self._private = private
         self._can_analyse = audio_analysis.can_analyse(video)
         self._jobs: list = []
-        self._cancel = threading.Event()
+        # Closing the dialog sets it: what anything here still asks, nothing of
+        # which is used, is listed as stopped on What Was Sent (outbound.Stop).
+        self._cancel = outbound.Stop()
 
         # The tracklist, wherever it came from.
         self._mb_media: list[dict] = []
@@ -1520,8 +1523,9 @@ class ChaptersDialog(QDialog):
         self.progress.show()
         self.ai_hint.setText(f"Taking frames and asking {model}. This can take a minute.")
         self.ai_hint.setToolTip("")
-        # The ask's own: set by Stop, and by closing the dialog.
-        self._ai_cancel = cancel = threading.Event()
+        # The ask's own: set by Stop, and by closing the dialog. A request of it
+        # still out is listed as stopped at once (outbound.Stop).
+        self._ai_cancel = cancel = outbound.Stop()
 
         self._asked_ai = True
 

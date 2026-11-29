@@ -1905,7 +1905,7 @@ class TestStopBeforeItGoes:
         assert endpoint == []
         entry = outbound.entries()[-1]
         assert (entry.outcome, entry.how, entry.detail) == (
-            outbound.REFUSED, "Not sent", ai.STOPPED)
+            outbound.STOPPED_UNSENT, "Not sent", ai.STOPPED)
         assert entry.protection == outbound.SEALED
 
     def test_stop_before_a_plain_request_goes_sends_nothing(self, endpoint):
@@ -1919,7 +1919,7 @@ class TestStopBeforeItGoes:
         assert endpoint == []
         entry = outbound.entries()[-1]
         assert (entry.outcome, entry.how, entry.detail) == (
-            outbound.REFUSED, "Not sent", ai.STOPPED)
+            outbound.STOPPED_UNSENT, "Not sent", ai.STOPPED)
 
     def test_an_answer_that_came_after_stop_isnt_asked_about_again(self, monkeypatch):
         import threading
