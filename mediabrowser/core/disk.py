@@ -17,6 +17,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 
 from . import procs
 
@@ -29,9 +31,17 @@ START_SECONDS = 1.0
 _REMOTE = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "9p", "ceph", "glusterfs", "afs",
            "davfs", "ncpfs", "autofs", "fuse"}
 
+# A stat or a listing of a share whose server has just gone is answered from
+# what the kernel remembers of it (NFS and SMB alike, seen Nov 2026); the
+# space on it (statvfs) is asked of the server every time. So the share is
+# asked that first, and the look waits on the server, as it should.
 _ASK = """\
 import json, os, sys
 path = sys.argv[1]
+try:
+    os.statvfs(path if os.path.lexists(path) else os.path.dirname(path))
+except OSError:
+    pass
 print(json.dumps([os.path.isdir(path), os.path.isdir(os.path.dirname(path)),
                   os.path.exists(path)]))
 """
@@ -127,3 +137,178 @@ def is_folder(path, timeout: float | None = None) -> bool:
         return os.path.isdir(path)
     found = ask(path, THERE_SECONDS if timeout is None else timeout)
     return found is not None and found[0]
+
+
+# --- work on a share that stops answering ------------------------------------------
+#
+# A look at a share that has gone is asked in a Python of its own, and ended
+# (ask). Work that has to run in the app's own process - a scan's walk, the
+# audio measured for Identify and Detect Chapters, an export - can't be: on a
+# hard NFS mount the kernel goes on answering from what it remembers of the
+# folder for minutes after its server has gone (seen on CachyOS and Fedora,
+# Nov 2026), so the look says it's there, and the first file looked at then
+# waits for good. So such work is watched (watched): when it has made no
+# progress for STALL_SECONDS, what it is on is asked in a Python of its own
+# (answers); if that doesn't answer in ASK_SECONDS, the share has gone, and
+# the work is let go of - its stop set, so that nothing it finds later is
+# kept and any program it runs is ended - and ShareGone raised. Work that is
+# moving along, however long it takes, is never asked; nor is a share that
+# answers when asked, however slow the work on it.
+
+# How long work on a network share may go without progress before it is asked
+# whether it's still there.
+STALL_SECONDS = 10.0
+# How long it is given to answer then: a share that's there answers in a
+# fraction of a second.
+ASK_SECONDS = 3.0
+# How often watched work is checked on.
+WATCH_SECONDS = 0.2
+
+# Errors that are a share that has gone saying so (a soft mount's timeout).
+_GONE_ERRORS = "EIO EHOSTDOWN EHOSTUNREACH ENETDOWN ENETUNREACH ETIMEDOUT ENOTCONN " \
+               "ECONNABORTED ECONNRESET ESTALE"
+
+# What is asked of the item the work is on: the space on its share (statvfs,
+# which the server answers itself), whatever the work itself would have
+# asked of it, and a read of a file from the server itself (O_DIRECT, past
+# what the kernel remembers - which a stat or a listing on NFS may not get
+# past). A folder's first file is read. An answer that the item
+# isn't there is an answer: only no answer, or a share's own error, is gone.
+_ANSWERS = """\
+import errno, mmap, os, stat, sys
+gone = {getattr(errno, name) for name in sys.argv[2].split() if hasattr(errno, name)}
+def read(path):
+    buf = mmap.mmap(-1, 4096)
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECT", 0))
+    except OSError as error:
+        if error.errno != errno.EINVAL:
+            raise
+        fd = os.open(path, os.O_RDONLY)
+    try:
+        try:
+            os.preadv(fd, [buf], 0)
+        except OSError as error:
+            if error.errno != errno.EINVAL:
+                raise
+            os.pread(fd, 1, 0)
+    finally:
+        os.close(fd)
+try:
+    path = sys.argv[1]
+    os.statvfs(path)
+    mode = os.stat(path).st_mode
+    if stat.S_ISREG(mode):
+        read(path)
+    elif stat.S_ISDIR(mode):
+        for name in sorted(os.listdir(path))[:20]:
+            inside = os.path.join(path, name)
+            if stat.S_ISREG(os.stat(inside).st_mode):
+                read(inside)
+                break
+except OSError as error:
+    if error.errno in gone:
+        print("gone")
+        raise SystemExit
+print("answered")
+"""
+
+
+def answers(path, timeout: float = ASK_SECONDS) -> bool:
+    """Whether the share `path` is on answers for it within `timeout`, asked
+    in a Python of its own (see _ANSWERS)."""
+    try:
+        done = procs.run([sys.executable, "-I", "-S", "-X", "utf8", "-c", _ANSWERS, str(path),
+                          _GONE_ERRORS],
+                         capture_output=True, text=True, timeout=timeout,
+                         stdin=subprocess.DEVNULL, env={})
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.stdout.strip() == "answered"
+
+
+class ShareGone(Exception):
+    """Watched work stopped answering, and so did its share when asked."""
+
+    def __init__(self, path) -> None:
+        self.path = str(path)
+        super().__init__(f"{self.path} isn't answering: the network share it's on has gone")
+
+
+class Watch:
+    """The progress of watched work: `beat` whenever it moves on, naming
+    what it is about to look at."""
+
+    def __init__(self) -> None:
+        self.at = time.monotonic()
+        self.item: str | None = None
+
+    def beat(self, item=None) -> None:
+        if item is not None:
+            self.item = str(item)
+        self.at = time.monotonic()
+
+
+class Stop:
+    """Watched work's own cancel: set when the caller's `cancel` is, or when
+    its share has gone. As a threading.Event to what is handed it."""
+
+    def __init__(self, cancel=None) -> None:
+        self._cancel = cancel
+        self._gone = threading.Event()
+
+    def is_set(self) -> bool:
+        return self._gone.is_set() or (self._cancel is not None and self._cancel.is_set())
+
+    def set(self) -> None:
+        self._gone.set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        end = None if timeout is None else time.monotonic() + timeout
+        while not self.is_set():
+            left = WATCH_SECONDS if end is None else min(WATCH_SECONDS, end - time.monotonic())
+            if left <= 0:
+                return False
+            self._gone.wait(left)
+        return True
+
+
+def watched(path, work, cancel=None):
+    """work(watch, stop), for work on `path` that must look at it in this
+    process: its result, or what it raised. On a network share it runs on a
+    thread of its own, watched; ShareGone is raised once it has made no
+    progress for STALL_SECONDS and the item it is on hasn't answered in
+    ASK_SECONDS. That thread is then left to it: `stop` is set, so the work
+    keeps and saves nothing it finds should the share answer after all.
+    `stop` stands for `cancel` to the work, and `watch` takes its beats."""
+    watch, stop = Watch(), Stop(cancel)
+    if not remote(path):
+        return work(watch, stop)
+    from . import outbound
+
+    purpose = outbound.current_purpose()
+    outcome: dict = {}
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            with outbound.purpose(purpose):
+                outcome["result"] = work(watch, stop)
+        except BaseException as error:  # noqa: BLE001 - raised again by the caller
+            outcome["error"] = error
+        finally:
+            done.set()
+
+    threading.Thread(target=run, daemon=True, name="mediabrowser-watched").start()
+    while not done.wait(WATCH_SECONDS):
+        if time.monotonic() - watch.at < STALL_SECONDS:
+            continue
+        item = watch.item or str(path)
+        if not remote(item) or answers(item, ASK_SECONDS) or done.is_set():
+            watch.beat()     # slow, not gone: asked again if it stays stuck
+            continue
+        stop.set()
+        raise ShareGone(item)
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["result"]

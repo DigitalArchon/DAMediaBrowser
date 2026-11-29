@@ -1096,7 +1096,12 @@ goes on as if no key were kept. Rescan leaves out a library that isn't
 connected; a scan, Locate Moved Folder or Import Catalog that is cancelled
 but stuck on a share that has gone is let go of after 3 seconds, and saves
 nothing. Stop in Export Audio, Detect Chapters (asking the AI) and Identify
-Library works the same way. Quitting ends the app even with work still
+Library works the same way. Without a Stop, a scan, Identify's look at the
+audio, Detect Chapters' measuring and an export end by themselves when the
+share they read from stops answering: once one has stood still for 10
+seconds, the share is asked, and if it doesn't answer it is taken as gone
+and said so (a long film being read, however slowly, is never cut short).
+Quitting ends the app, and any program it started, even with work still
 under way.
 
 ## Credits
@@ -1130,7 +1135,7 @@ not bundled: they are the system's own.
 ## Development
 
 ```
-.venv/bin/python -m pytest      # 1,774 tests; Qt runs offscreen, no display needed
+.venv/bin/python -m pytest      # 1,792 tests; Qt runs offscreen, no display needed
 .venv/bin/ruff check .
 ```
 

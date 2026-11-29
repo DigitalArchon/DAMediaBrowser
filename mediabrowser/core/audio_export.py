@@ -27,7 +27,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import atomic, chapter_export, frames, hostenv, procs, safejson, utils
+from . import atomic, chapter_export, disk, frames, hostenv, procs, safejson, utils
 
 FLAC = "flac"
 OPUS = "opus"
@@ -280,9 +280,10 @@ def _partial(path: Path) -> Path:
 
 def export_song(video, song: Song, fmt: str, tags: Tags, *, cover: Path | None = None,
                 stream: tuple[int, dict] = (0, {}), bitrate: int = DEFAULT_OPUS_BITRATE,
-                cancel: threading.Event | None = None, progress_cb=None) -> Path:
-    """Write one song. `progress_cb` gets how far through it is, 0 to 1.
-    Raises Cancelled, or ExportError saying what went wrong."""
+                cancel: threading.Event | None = None, progress_cb=None, beat=None) -> Path:
+    """Write one song. `progress_cb` gets how far through it is, 0 to 1, and
+    `beat` is called whenever ffmpeg moves on (disk.Watch.beat). Raises
+    Cancelled, or ExportError saying what went wrong."""
     song.path.parent.mkdir(parents=True, exist_ok=True)
     partial = _partial(song.path)
     # Left by an export before this one, stopped, of a version that named it so.
@@ -302,7 +303,7 @@ def export_song(video, song: Song, fmt: str, tags: Tags, *, cover: Path | None =
         args = command(src, song, fmt, str(meta), partial, stream=stream,
                        cover_file=str(cover) if cover and fmt == FLAC else None,
                        bitrate=bitrate)
-        _run(args, src, song.duration, cancel, progress_cb)
+        _run(args, src, song.duration, cancel, progress_cb, beat)
         # Flushed to the disk and put in its place whole, the folder flushed after;
         # with the permissions any new file of yours has.
         atomic.replace(partial, song.path, mode=atomic.AS_A_NEW_FILE)
@@ -316,7 +317,7 @@ def export_song(video, song: Song, fmt: str, tags: Tags, *, cover: Path | None =
     return song.path
 
 
-def _run(args, src: Source, duration: float, cancel, progress_cb) -> None:
+def _run(args, src: Source, duration: float, cancel, progress_cb, beat=None) -> None:
     try:
         proc = subprocess.Popen(
             args, stdin=subprocess.PIPE if src.feed else subprocess.DEVNULL,
@@ -327,12 +328,12 @@ def _run(args, src: Source, duration: float, cancel, progress_cb) -> None:
         raise ExportError(f"could not run ffmpeg: {exc}") from exc
     procs.track(proc)
     try:
-        _follow(proc, src, duration, cancel, progress_cb)
+        _follow(proc, src, duration, cancel, progress_cb, beat)
     finally:
         procs.untrack(proc)
 
 
-def _follow(proc, src: Source, duration: float, cancel, progress_cb) -> None:
+def _follow(proc, src: Source, duration: float, cancel, progress_cb, beat=None) -> None:
     """ffmpeg's progress, until it ends or `cancel` is set."""
     errors: list[bytes] = []
     drain = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)
@@ -353,10 +354,21 @@ def _follow(proc, src: Source, duration: float, cancel, progress_cb) -> None:
         feeder = threading.Thread(target=feed, daemon=True)
         feeder.start()
     finished = procs.kill_when(proc, cancel)
+    last_done = -1.0
     for raw in proc.stdout:
         line = raw.decode("utf-8", "replace")
         if cancel is not None and cancel.is_set():
             break
+        if beat is not None and line.startswith("out_time_us="):
+            # ffmpeg goes on reporting while its reading waits: only a report
+            # that has moved on is progress.
+            try:
+                moved = int(line.split("=", 1)[1]) / 1_000_000
+            except ValueError:
+                moved = last_done
+            if moved > last_done:
+                last_done = moved
+                beat()
         if progress_cb and duration and line.startswith("out_time_us="):
             try:
                 done = int(line.split("=", 1)[1]) / 1_000_000
@@ -381,23 +393,36 @@ def export_songs(video, songs, fmt: str, tags: Tags, *, cover: Path | None = Non
                  cancel: threading.Event | None = None, progress_cb=None) -> list[Path]:
     """Write each song in turn. `progress_cb` gets (songs done, of how
     many, overall fraction). Returns the files written; one already there
-    is replaced unless `skip_existing`."""
-    stream = choose_stream(audio_streams(video, cancel))
-    written = []
+    is replaced unless `skip_existing`. A video on a network share is
+    watched (disk.watched): should its share stop answering, the export
+    ends with ExportError saying so, Stop or no Stop."""
     total = len(songs)
-    for done, song in enumerate(songs):
-        if cancel is not None and cancel.is_set():
-            raise Cancelled("export cancelled")
-        if skip_existing and song.path.exists():
-            continue
 
-        def each(fraction, done=done):
-            if progress_cb:
-                progress_cb(done, total, (done + fraction) / max(1, total))
+    def work(watch, stop):
+        watch.beat(video["path"])
+        stream = choose_stream(audio_streams(video, stop))
+        written = []
+        for done, song in enumerate(songs):
+            if stop.is_set():
+                raise Cancelled("export cancelled")
+            if skip_existing and song.path.exists():
+                continue
 
-        each(0.0)
-        written.append(export_song(video, song, fmt, tags, cover=cover, stream=stream,
-                                   bitrate=bitrate, cancel=cancel, progress_cb=each))
+            def each(fraction, done=done):
+                if progress_cb:
+                    progress_cb(done, total, (done + fraction) / max(1, total))
+
+            each(0.0)
+            watch.beat(video["path"])
+            written.append(export_song(video, song, fmt, tags, cover=cover, stream=stream,
+                                       bitrate=bitrate, cancel=stop, progress_cb=each,
+                                       beat=watch.beat))
+        return written
+
+    try:
+        written = disk.watched(video["path"], work, cancel)
+    except disk.ShareGone as gone:
+        raise ExportError(str(gone)) from None
     if progress_cb:
         progress_cb(total, total, 1.0)
     return written

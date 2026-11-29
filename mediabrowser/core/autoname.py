@@ -273,10 +273,8 @@ class Services:
         return ai_musicbrainz.choose_release(video, context, candidates, settings)
 
     def levels(self, video, cancel):
-        return audio_levels.cached_levels(
-            video["path"], library.file_fingerprint(video["path"]),
-            duration=video.get("duration"), cancel=cancel,
-        )
+        return audio_levels.measured(video["path"], duration=video.get("duration"),
+                                     cancel=cancel)
 
     def read_menu(self, video, cancel):
         return menu_chapters.read(video, cancel=cancel)

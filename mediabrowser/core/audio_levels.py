@@ -20,7 +20,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import hostenv, procs
+from . import disk, hostenv, procs
 
 STEP_SECONDS = 0.5
 BASS_CUTOFF_HZ = 150
@@ -85,12 +85,14 @@ def parse_metadata(text: str) -> list[float]:
     return levels
 
 
-def read_levels(path, duration=None, progress_cb=None, cancel: threading.Event | None = None):
+def read_levels(path, duration=None, progress_cb=None, cancel: threading.Event | None = None,
+                beat=None):
     """Measure a file's full-band and bass loudness every STEP_SECONDS.
 
     progress_cb, if given, is called with a whole percentage as the decode
     goes (only when `duration` is known). Setting `cancel` stops ffmpeg and
-    raises Cancelled.
+    raises Cancelled. `beat`, if given, is called whenever the decode moves
+    on, however little (disk.Watch.beat).
     """
     workdir = tempfile.mkdtemp(prefix="mcb-levels-")
     if not _SAFE_PATH.match(workdir):
@@ -130,14 +132,22 @@ def read_levels(path, duration=None, progress_cb=None, cancel: threading.Event |
         drain.start()
 
         last_percent = -1
+        last_done = -1.0
         finished = procs.kill_when(proc, cancel)
         for line in proc.stdout:
             if cancel is not None and cancel.is_set():
                 break
-            if progress_cb and duration and line.startswith("out_time_us="):
+            if line.startswith("out_time_us="):
                 try:
                     done = int(line.split("=", 1)[1]) / 1_000_000
                 except ValueError:
+                    continue
+                # ffmpeg goes on reporting while its reading waits; only a
+                # report that has moved on is progress.
+                if beat is not None and done > last_done:
+                    beat()
+                last_done = max(last_done, done)
+                if not (progress_cb and duration):
                     continue
                 percent = max(0, min(100, int(100 * done / duration)))
                 if percent != last_percent:
@@ -187,17 +197,37 @@ def clear_cache() -> None:
         _latest.clear()
 
 
-def cached_levels(path, fingerprint, duration=None, progress_cb=None, cancel=None) -> Levels:
+def cached_levels(path, fingerprint, duration=None, progress_cb=None, cancel=None,
+                  beat=None) -> Levels:
     key = (str(path), tuple(fingerprint) if fingerprint else None)
     with _cache_lock:
         levels = _cache.get(key)
     if levels is not None:
         return levels
-    levels = read_levels(path, duration=duration, progress_cb=progress_cb, cancel=cancel)
+    levels = read_levels(path, duration=duration, progress_cb=progress_cb, cancel=cancel,
+                         beat=beat)
     with _cache_lock:
         _cache[key] = levels
         _latest[str(path)] = fingerprint
     return levels
+
+
+def measured(path, duration=None, progress_cb=None, cancel=None) -> Levels:
+    """cached_levels for the file at `path` as it is now - for Identify and
+    Detect Chapters. On a network share it is watched (disk.watched): one
+    that stops answering ends it with LevelsError, and doesn't keep it
+    waiting for good, Stop or no Stop."""
+    from . import library
+
+    def work(watch, stop):
+        watch.beat(path)
+        return cached_levels(path, library.file_fingerprint(path), duration=duration,
+                             progress_cb=progress_cb, cancel=stop, beat=watch.beat)
+
+    try:
+        return disk.watched(path, work, cancel)
+    except disk.ShareGone as gone:
+        raise LevelsError(str(gone)) from None
 
 
 def latest_fingerprint(path):

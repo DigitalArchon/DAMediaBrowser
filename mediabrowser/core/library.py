@@ -266,10 +266,29 @@ def rescan(root_path, progress_cb=None, force=False, cancel=None, network_uri=No
     # it: on a share whose server has gone, the scan fails here rather than
     # wait for good (disk.is_folder).
     if not disk.is_folder(root_path):
-        raise LibraryUnavailable(
-            f"{root_path} isn't available right now. If it's on a network share "
-            f"or a removable drive, reconnect it and rescan.\n\n{MOVED_HINT}"
-        )
+        raise LibraryUnavailable(_unavailable(root_path))
+    # Its server gone a moment ago, a hard NFS mount still answers for the
+    # folder from what it remembers - and then waits for good on the first
+    # file. So the scan is watched, and fails the same way once it has stood
+    # still and the share doesn't answer (disk.watched).
+    try:
+        return disk.watched(
+            root_path,
+            lambda watch, stop: _rescan(root_path, progress_cb, force, stop, network_uri,
+                                        fresh, watch.beat),
+            cancel)
+    except disk.ShareGone:
+        raise LibraryUnavailable(_unavailable(root_path)) from None
+
+
+def _unavailable(root_path) -> str:
+    return (f"{root_path} isn't available right now. If it's on a network share "
+            f"or a removable drive, reconnect it and rescan.\n\n{MOVED_HINT}")
+
+
+def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
+    """rescan's own work, `beat` told each thing it is about to look at."""
+    beat(root_path)
     root_path = str(Path(root_path).resolve())
     data = store.load_library_for_root(root_path)
     stored = data["videos"]
@@ -297,6 +316,7 @@ def rescan(root_path, progress_cb=None, force=False, cancel=None, network_uri=No
     last_report = [0.0]
 
     def on_folder(folder):
+        beat(folder)
         now = time.monotonic()
         if progress_cb and now - last_report[0] >= FOLDER_PROGRESS_SECONDS:
             last_report[0] = now
@@ -305,6 +325,7 @@ def rescan(root_path, progress_cb=None, force=False, cancel=None, network_uri=No
     for kind, path in scanner.find_media_units(root_path, cancel=cancel, on_folder=on_folder):
         if cancel is not None and cancel.is_set():
             raise ScanCancelled()
+        beat(path)
         if progress_cb:
             progress_cb(str(path))
 
@@ -431,16 +452,17 @@ def rescan(root_path, progress_cb=None, force=False, cancel=None, network_uri=No
     # mounted, or a file moved out and back, must not cost its chapters.
     # Removing them is always a deliberate step (remove_videos). A locked
     # video is kept whatever became of it.
+    def gone(video) -> bool:
+        beat(video["path"])
+        return not Path(video["path"]).exists()
+
     for video_id, old_video in stored.items():
-        if video_id not in new_videos and (
-            locked(old_video) or not Path(old_video["path"]).exists()
-        ):
+        if video_id not in new_videos and (locked(old_video) or gone(old_video)):
             new_videos[video_id] = old_video
 
     moved = {} if fresh else _moved_within(
         {vid: stored[vid] for vid in stored
-         if vid not in walked and not locked(stored[vid])
-         and not Path(stored[vid]["path"]).exists()},
+         if vid not in walked and not locked(stored[vid]) and gone(stored[vid])},
         {vid: new_videos[vid] for vid in walked - set(stored)},
     )
     for old_id, new_id in moved.items():
@@ -620,6 +642,14 @@ ANSWER_SECONDS = 10.0
 _LISTER = """\
 import json, os, sys
 for i, folder in enumerate(json.load(sys.stdin)):
+    if i == 0:
+        # The server itself, first: a listing of a share whose server has
+        # just gone is answered from what the kernel remembers (disk._ASK).
+        # Only waited on: what the folder holds is the listing's to say.
+        try:
+            os.statvfs(folder)
+        except OSError:
+            pass
     try:
         names = os.listdir(folder)
     except OSError:

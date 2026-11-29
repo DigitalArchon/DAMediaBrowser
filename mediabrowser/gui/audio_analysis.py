@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import threading
 
-from mediabrowser.core import audio_levels, chaptergen, library, stage_light
+from mediabrowser.core import audio_levels, chaptergen, disk, library, stage_light
 from mediabrowser.gui.worker import run_job
 
 
@@ -46,11 +46,19 @@ def start_light(parent, video, levels, cancel: threading.Event, *,
     times = chaptergen.light_sample_times(levels, video["duration"])
 
     def work(progress_cb):
-        return stage_light.cached_sample(
-            path, library.file_fingerprint(path), times,
-            progress_cb=lambda percent: progress_cb(str(percent)),
-            cancel=cancel,
-        )
+        def sample(watch, stop):
+            watch.beat(path)
+
+            def moved_on(percent):
+                watch.beat()
+                progress_cb(str(percent))
+
+            return stage_light.cached_sample(path, library.file_fingerprint(path), times,
+                                             progress_cb=moved_on, cancel=stop)
+
+        # On a share that stops answering, it ends (disk.watched) - as if there
+        # were no light to go by - rather than wait for good.
+        return disk.watched(path, sample, cancel)
 
     return run_job(
         parent,
@@ -70,8 +78,8 @@ def start(parent, video, cancel: threading.Event, *, on_progress, on_done, on_fa
     duration = video.get("duration")
 
     def work(progress_cb):
-        return audio_levels.cached_levels(
-            path, library.file_fingerprint(path), duration=duration,
+        return audio_levels.measured(
+            path, duration=duration,
             progress_cb=lambda percent: progress_cb(str(percent)),
             cancel=cancel,
         )
