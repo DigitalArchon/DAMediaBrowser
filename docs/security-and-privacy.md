@@ -2,7 +2,7 @@
 
 How DA Media Browser handles your security and privacy: what leaves your computer,
 where it goes and when, what is kept on it, and what the app cannot protect you from.
-It describes the app as of 0.26.0. The [README](../README.md) says how to use each
+It describes the app as of 0.27.0. The [README](../README.md) says how to use each
 part; this document explains what each part does with your data, and points to the
 README for the details.
 
@@ -156,6 +156,11 @@ not. The status bar's right-hand corner says where things can go now (see
   keyring, Settings says so, and the environment's key is the only one there is. A
   keyring that hasn't answered in 2 seconds (locked, its password prompt unanswered) counts
   as none until it does: no key is read from it, and Settings says a key couldn't be kept.
+  A locked keyring is asked for its password only when you do something that needs a
+  key - Unlock… in Settings → AI, saving a key, or a button that sends to the AI (Ask AI,
+  Read the Menu, Just Figure It Out, Romanise, Identify's Start) - and one prompt at a
+  time. Opening a window only asks whether it is locked, which raises no prompt, and says
+  so; with the AI switched off in Settings → Privacy the key isn't read at all.
   `NANOGPT_API_KEY` is Nano-GPT's: it goes only to `https://nano-gpt.com`, and an AI
   endpoint elsewhere is sent the key saved for it instead, or none. `SETLISTFM_API_KEY`
   goes to setlist.fm alone, whose address is the app's own.
