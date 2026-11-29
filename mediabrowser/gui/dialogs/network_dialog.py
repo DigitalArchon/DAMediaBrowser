@@ -112,14 +112,30 @@ class NetworkFolderDialog(QDialog):
     # --- locations -------------------------------------------------------
 
     def refresh(self) -> None:
+        """List what's connected and bookmarked - asked of gio on a worker: it
+        can take seconds, more with a share that has gone among them."""
         self.locations.clear()
-        for location in network.known_locations():
+        self.refresh_button.setEnabled(False)
+        self._set_status("Looking for connected shares…")
+        self._jobs.append(run_job(self, network.known_locations,
+                                  on_done=self._listed,
+                                  on_failed=lambda _message: self._listed([])))
+
+    def _listed(self, locations) -> None:
+        self.refresh_button.setEnabled(True)
+        if self.status.text() != "Looking for connected shares…":
+            looking = False     # something said since - connecting - stays said
+        else:
+            looking = True
+            self._set_status("")
+        self.locations.clear()
+        for location in locations:
             state = "connected" if location.connected else "bookmark"
             item = QListWidgetItem(f"{location.name}\n{location.uri}  ·  {state}")
             item.setData(Qt.UserRole, location.uri)
             item.setToolTip(tooltip(location.uri))
             self.locations.addItem(item)
-        if not self.locations.count():
+        if not self.locations.count() and looking:
             self._set_status(
                 "Nothing connected or bookmarked. Type the address of a share, or "
                 "connect to it in your file manager first and press Refresh."

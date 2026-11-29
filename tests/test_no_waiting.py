@@ -623,3 +623,29 @@ class TestStartFolders:
         monkeypatch.setattr(disk, "remote",
                             lambda path: pytest.fail("a local folder isn't asked"))
         assert disk.start_folder("") == ""
+
+
+class TestAddNetworkFolder:
+    def test_it_opens_without_waiting_for_gio(self, app, window, monkeypatch):
+        from mediabrowser.core import network
+        from mediabrowser.gui.dialogs.network_dialog import NetworkFolderDialog
+        from tests.test_chapters_dialog import pump
+
+        release = threading.Event()
+
+        def known_locations():
+            release.wait(30)     # gio waiting on a share that has gone
+            return [network.Location(name="Glass Harbor", uri="smb://nas/media",
+                                     connected=True)]
+
+        monkeypatch.setattr(network, "known_locations", known_locations)
+        start = time.monotonic()
+        try:
+            dialog = NetworkFolderDialog(window)
+            assert time.monotonic() - start < 1
+            assert dialog.status.text() == "Looking for connected shares…"
+            release.set()
+            assert pump(app, lambda: dialog.locations.count() == 1)
+            assert dialog.status.text() == ""
+        finally:
+            release.set()

@@ -110,6 +110,7 @@ class TestAddingANetworkFolder:
         )
 
         dialog = NetworkFolderDialog(window)
+        assert pump(app, lambda: dialog.locations.count())     # listed on a worker
         dialog.locations.setCurrentRow(0)
         assert dialog.address.text() == "smb://nas/media"
         dialog.connect_to()
