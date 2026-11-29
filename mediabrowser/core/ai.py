@@ -1522,6 +1522,9 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
         raise Refused(str(exc)) from exc
     body = dict(body, model=model)
     checked = []            # a TEE reply's check, once it has one (_how)
+    # This request's own receipt, not the session's newest: a request stopped part way
+    # (Detect Chapters' Stop) can have its reply checked after the next one's.
+    mine = []
 
     def how(verb):
         """How it travelled, and - for a TEE/ reply that came - whether its record
@@ -1532,7 +1535,7 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
 
     try:
         if sealed:
-            answer = _sealed_chat(body, session)
+            answer = _sealed_chat(body, session, mine)
         else:
             result = _tee_stream(f"{session.api_url}/chat/completions", session.api_key,
                                  body)
@@ -1540,6 +1543,7 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
                 result["id"], receipt_id=result["receipt_id"],
                 body_hash=result["body_hash"], route=result["route"],
                 sent_at=result["sent_at"], name_upstream=_names_upstreams(settings or {})))
+            mine.append(checked[-1])
             answer = _answer_of(result)
     except private_ai.PrivacyError as exc:
         refused = "nothing was sent" in str(exc).lower()
@@ -1556,7 +1560,7 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
         outbound.record(service, session.api_url, what, protection, how("Sends it"),
                         outbound.FAILED, f"{type(exc).__name__}: {exc}", text)
         raise AIError(f"the private request failed: {exc}") from exc
-    receipt = session.last_receipt()
+    receipt = mine[-1] if mine else None
     outbound.record(service, session.api_url, what, protection, how("Sent it"),
                     outbound.SENT,
                     f"{private_ai.attestation_label(attestation)[0]}; reply: "
@@ -1565,7 +1569,7 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
     return answer
 
 
-def _sealed_chat(body: dict, session: private_ai.PrivacySession) -> str:
+def _sealed_chat(body: dict, session: private_ai.PrivacySession, receipts=None) -> str:
     """Seal `body` to the enclave, and open its reply. The router takes how
     hard a model thinks in each family's own spelling (sealed.shape_body),
     so the effort goes to it as {"effort": ...}, not as the top-level field
@@ -1579,7 +1583,9 @@ def _sealed_chat(body: dict, session: private_ai.PrivacySession) -> str:
     with client.request(session.model, payload) as response:
         result = _consume(client.lines(response))
     client.finish(result["finish_reason"], result["done"])
-    session.check_reply(result["id"])
+    receipt = session.check_reply(result["id"])
+    if receipts is not None:
+        receipts.append(receipt)
     return _answer_of(result)
 
 

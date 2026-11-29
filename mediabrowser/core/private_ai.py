@@ -98,6 +98,9 @@ ATTESTATION_TIMEOUT_SECONDS = 90
 # 504, about a minute) asked for once more, and Intel's and NVIDIA's checks, with room to
 # spare. From DA Toolkit's llm/tee.py (Nov 2026).
 ATTEMPT_SECONDS = 180
+# How long a request waits for another's attestation of the same model: as long as one
+# may take, and a little more.
+WAIT_BEHIND_SECONDS = ATTEMPT_SECONDS + 60
 PRIVATE_MODE_HOSTS = frozenset({"nano-gpt.com"})
 # How old a TEE/ model's attestation may grow, on the boot clock, before the next send
 # to it attests it again: an enclave restarted, moved or replaced since is found within
@@ -585,6 +588,10 @@ def shortfall_tips(attestation):
                    f"({what[len('an older release than '):]}), whose fixes it may lack.")
         tips.append(tip or what)
     return tips
+
+
+# The most receipts a session keeps that nobody has taken (PrivacySession.check_reply).
+RECEIPTS_KEPT = 64
 
 
 @dataclass
@@ -2103,7 +2110,13 @@ class PrivacySession:
             if not waiting:
                 attesting = self._attesting = _Attesting()
         if waiting:
-            attesting.done.wait()
+            # Another thread is attesting this model: its answer is this one's too -
+            # waited for as long as an attestation may take, and a little more, not for
+            # good.
+            if not attesting.done.wait(WAIT_BEHIND_SECONDS):
+                raise PrivacyError(f"{self.model}'s attestation for another request did "
+                                   f"not end within {ATTEMPT_SECONDS / 60:g} minutes; "
+                                   f"nothing was sent")
             if attesting.error is not None:
                 raise attesting.error
             if attesting.attestation is None:
@@ -2256,6 +2269,8 @@ class PrivacySession:
             receipt = Receipt(self.model, TEE, state, detail, upstream=upstream)
         with self._lock:
             self._receipts.append(receipt)
+            # Those of requests stopped before anyone read them are not kept for good.
+            del self._receipts[:-RECEIPTS_KEPT]
             signs = _signs(self.attestation, receipt_id)
             if receipt.state == FAILED or (self.strict and signs
                                            and receipt.state in (UNCHECKED, SIGNED)):

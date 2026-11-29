@@ -1818,3 +1818,45 @@ class TestSigstoresTrustRoot:
                        and (name == "sigstore" or name.startswith("sigstore."))
                        and getattr(module, "requests", None) is requests)
         assert users == sorted(SIGSTORE_REQUESTS)
+
+
+class TestNothingWaitsForGood:
+    def test_a_request_behind_anothers_attestation_waits_only_so_long(self, monkeypatch):
+        import time
+
+        settings = private_settings(server=FakeNanoGpt(reply='{"ok": true}'))
+        session = ai.session_of(settings)
+        session._attesting = private_ai._Attesting()     # another's, never ending
+        monkeypatch.setattr(private_ai, "WAIT_BEHIND_SECONDS", 0.2)
+        start = time.monotonic()
+        with pytest.raises(private_ai.PrivacyError, match="did not end"):
+            session.ensure()
+        assert time.monotonic() - start < 2
+
+    def test_what_was_sent_names_this_requests_receipt_not_the_newest(
+            self, tee_stream, monkeypatch):
+        # A request stopped part way (Detect Chapters' Stop) has its reply checked after
+        # this one's: the record of this one still says what this one's reply showed.
+        server = FakeNanoGpt(reply='{"ok": true}')
+        tee_stream(server)
+        settings = private_settings(server=server)
+        real = private_ai.PrivacySession.check_reply
+
+        def and_a_stopped_ones_too(self, *args, **kwargs):
+            receipt = real(self, *args, **kwargs)
+            with self._lock:
+                self._receipts.append(private_ai.Receipt(
+                    self.model, private_ai.TEE, private_ai.FAILED, "another reply's"))
+            return receipt
+
+        monkeypatch.setattr(private_ai.PrivacySession, "check_reply", and_a_stopped_ones_too)
+        ai.chat_json([{"role": "user", "content": "name these"}], settings, online=True)
+        assert ai.session_of(settings).last_receipt().state == private_ai.FAILED
+        _check, listed = outbound.entries()
+        assert "reply: ✓ TEE, verified" in listed.detail
+
+    def test_a_session_keeps_only_so_many_receipts(self):
+        session = ai.session_of(private_settings(server=FakeNanoGpt(reply='{"ok": true}')))
+        for _ in range(private_ai.RECEIPTS_KEPT + 10):
+            session.check_reply("chatcmpl-1")
+        assert len(session._receipts) == private_ai.RECEIPTS_KEPT

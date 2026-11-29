@@ -244,9 +244,19 @@ def guard_sigstore():
     return sdk_guard.guard_sigstore(netguard.is_local, check=netguard.check)
 
 
+# How long an attestation through the SDK may take in all: its fetches each have their
+# own limits, but nothing bounded them together (as tinfoil_direct.within bounds its own).
+VERIFY_SECONDS = 180.0
+# How long a request waits for another's attestation under way (Enclave.current).
+WAIT_BEHIND_SECONDS = VERIFY_SECONDS + 30
+
+
 def tinfoil_verify(relay, cache_secret):
-    """Attest Tinfoil's router through nano-gpt's relay (network; worker thread)."""
-    return bundle_verify(relay, cache_secret)
+    """Attest Tinfoil's router through nano-gpt's relay (network; worker thread), within
+    VERIFY_SECONDS (tinfoil_direct.within): refused once that has passed, the SDK left to
+    finish on its own and nothing it brings used."""
+    from .tinfoil_direct import within
+    return within(VERIFY_SECONDS, lambda: bundle_verify(relay, cache_secret))
 
 
 def bundle_verify(bundle_url, cache_secret, base_url=None, enclave=""):
@@ -356,26 +366,36 @@ class Enclave:
         self._at = 0.0
 
     def current(self):
-        """The attested key, attesting first if there is none or it has aged."""
-        with self._lock:
-            fresh = (self._verified is not None
-                     and 0 <= self._clock() - self._at < MAX_AGE_SECONDS)
-            if not fresh:
-                self._verified = None
-                try:
-                    self._verified = self._verifier(self.relay, self.cache_secret)
-                except PrivacyError:
-                    raise
-                except Exception as e:  # the SDK's own errors
-                    # They can quote the bundle, which came through the relay.
-                    refused = _not_followed(e)
-                    raise PrivacyError(
-                        f"the private model's enclave could not be attested: "
-                        f"{unsealed_words(e, 500)}"
-                        + (f" ({unsealed_words(refused, 500)})" if refused
-                           else _proxy_hint(e))) from e
-                self._at = self._clock()
-            return self._verified
+        """The attested key, attesting first if there is none or it has aged. Another
+        request's attestation under way is waited for VERIFY_SECONDS at most, and a
+        little more."""
+        if not self._lock.acquire(timeout=WAIT_BEHIND_SECONDS):
+            raise PrivacyError("the private model's enclave is still being attested for "
+                               "another request; nothing was sent")
+        try:
+            return self._current()
+        finally:
+            self._lock.release()
+
+    def _current(self):
+        fresh = (self._verified is not None
+                 and 0 <= self._clock() - self._at < MAX_AGE_SECONDS)
+        if not fresh:
+            self._verified = None
+            try:
+                self._verified = self._verifier(self.relay, self.cache_secret)
+            except PrivacyError:
+                raise
+            except Exception as e:  # the SDK's own errors
+                # They can quote the bundle, which came through the relay.
+                refused = _not_followed(e)
+                raise PrivacyError(
+                    f"the private model's enclave could not be attested: "
+                    f"{unsealed_words(e, 500)}"
+                    + (f" ({unsealed_words(refused, 500)})" if refused
+                       else _proxy_hint(e))) from e
+            self._at = self._clock()
+        return self._verified
 
     def invalidate(self, verified=None):
         """Forget the key (it was rotated): the next request attests again."""
