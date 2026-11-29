@@ -116,3 +116,14 @@ def there(path) -> bool:
         return os.path.exists(path)
     found = ask(path, THERE_SECONDS)
     return found is not None and found[2]
+
+
+def is_folder(path, timeout: float | None = None) -> bool:
+    """Whether `path` is a folder - for one on a network share, asked as `ask`
+    does, and False if the share doesn't answer in `timeout` seconds: so a
+    scan, say, of a share that has gone fails at once rather than waiting
+    in the app's own process, where nothing could end the wait."""
+    if not remote(path):
+        return os.path.isdir(path)
+    found = ask(path, THERE_SECONDS if timeout is None else timeout)
+    return found is not None and found[0]

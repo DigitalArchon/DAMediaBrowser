@@ -27,7 +27,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import atomic, library, network, playlists, protection, safejson, store
+from . import atomic, disk, library, network, playlists, protection, safejson, store
 
 # How many of a catalog's videos are looked for, and what share of them
 # must be found, for a folder to be its folder (see library.located).
@@ -71,6 +71,10 @@ def _same_share(a: str | None, b: str | None) -> bool:
     return bool(a and b) and network.normalise(a).rstrip("/") == network.normalise(b).rstrip("/")
 
 
+# How long another library's folder on a network share is given to answer.
+FOLDER_SECONDS = 2.0
+
+
 def find_moved(folder, network_uri: str | None = None) -> Match | None:
     """A stored catalog that is this folder's, from somewhere else: its own
     folder isn't on this device, and its videos are here. The best if
@@ -79,7 +83,9 @@ def find_moved(folder, network_uri: str | None = None) -> Match | None:
     best, best_key = None, None
     for known in store.list_libraries():
         root = known["root"]
-        if root == folder or Path(root).is_dir():
+        # Each other library's folder asked as one on a share that has gone
+        # can be (disk.is_folder): one that doesn't answer isn't in use here.
+        if root == folder or disk.is_folder(root, FOLDER_SECONDS):
             continue  # it's this folder already, or still in use where it is
         found = match(store.load_library_for_root(root), folder)
         if found is None:

@@ -1090,6 +1090,15 @@ asked again every 30 seconds — a look at its own folder alone — and comes
 back by itself when it answers. Its videos can't be played while it's away,
 aren't offered by Remove Missing Videos, and have no cover looked for.
 
+Nothing in the app waits on something that doesn't answer. A keyring that
+is locked with nobody to give its password is given 2 seconds, then the app
+goes on as if no key were kept. Rescan leaves out a library that isn't
+connected; a scan, Locate Moved Folder or Import Catalog that is cancelled
+but stuck on a share that has gone is let go of after 3 seconds, and saves
+nothing. Stop in Export Audio, Detect Chapters (asking the AI) and Identify
+Library works the same way. Quitting ends the app even with work still
+under way.
+
 ## Credits
 
 Tracklists come from [MusicBrainz](https://musicbrainz.org), whose release
@@ -1121,7 +1130,7 @@ not bundled: they are the system's own.
 ## Development
 
 ```
-.venv/bin/python -m pytest      # 1,712 tests; Qt runs offscreen, no display needed
+.venv/bin/python -m pytest      # 1,767 tests; Qt runs offscreen, no display needed
 .venv/bin/ruff check .
 ```
 

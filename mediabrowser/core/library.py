@@ -17,6 +17,7 @@ from . import (
     artwork,
     bluray,
     config,
+    disk,
     dvd,
     ffprobe_chapters,
     playlists,
@@ -259,15 +260,17 @@ def rescan(root_path, progress_cb=None, force=False, cancel=None, network_uri=No
     the end. `network_uri`, for a library on a network share, is remembered
     with it.
     """
-    root_path = str(Path(root_path).resolve())
     # A network share that has dropped, or a drive that is unplugged, looks
     # exactly like a folder with nothing in it. Scanning it anyway would
-    # "find" that every video is gone.
-    if not Path(root_path).is_dir():
+    # "find" that every video is gone. Asked before anything else looks at
+    # it: on a share whose server has gone, the scan fails here rather than
+    # wait for good (disk.is_folder).
+    if not disk.is_folder(root_path):
         raise LibraryUnavailable(
             f"{root_path} isn't available right now. If it's on a network share "
             f"or a removable drive, reconnect it and rescan.\n\n{MOVED_HINT}"
         )
+    root_path = str(Path(root_path).resolve())
     data = store.load_library_for_root(root_path)
     stored = data["videos"]
 
@@ -1059,7 +1062,7 @@ def reconnect(root, resolver) -> str:
     folder is already there, is returned untouched.
     """
     root = store.as_stored(root)
-    if Path(root).is_dir():
+    if disk.is_folder(root):
         return root
     uri = network_uri_for(root)
     if not uri:

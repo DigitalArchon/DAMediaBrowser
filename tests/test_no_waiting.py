@@ -669,3 +669,27 @@ class TestCovers:
         assert artwork.find("bbbbbbbbbbbbbbbb", {"type": "file", "path": str(here),
                                                  "duration": 100.0}) is None
         assert artwork.is_resolved("bbbbbbbbbbbbbbbb")
+
+
+class TestAScanOfAShareThatHasGone:
+    def test_it_fails_without_waiting_in_the_apps_own_process(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        from mediabrowser.core import disk, library
+
+        root = tmp_path / "nas" / "Glass Harbor"
+        monkeypatch.setattr(disk, "remote", lambda path: True)
+        monkeypatch.setattr(disk, "_ASK", "import time; time.sleep(60)")
+        monkeypatch.setattr(disk, "THERE_SECONDS", 0.3)
+        real = Path.resolve
+
+        def resolve(self, strict=False):
+            if str(self).startswith(str(root)):
+                raise AssertionError("looked at the share in the app's own process")
+            return real(self, strict)
+
+        monkeypatch.setattr(Path, "resolve", resolve)
+        start = time.monotonic()
+        with pytest.raises(library.LibraryUnavailable):
+            library.rescan(str(root))
+        assert time.monotonic() - start < 3

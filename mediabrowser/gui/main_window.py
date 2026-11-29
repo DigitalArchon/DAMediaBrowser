@@ -45,6 +45,7 @@ from mediabrowser.core import (
     autoname,
     catalog,
     chapter_edit,
+    disk,
     folders,
     library,
     naming,
@@ -1460,7 +1461,7 @@ class MainWindow(QMainWindow):
                 # (the share dropped, or KDE put it somewhere new this
                 # session) is reconnected before it is scanned.
                 uri = library.network_uri_for(root)
-                if uri and not Path(root).is_dir():
+                if uri and not disk.is_folder(root):
                     progress_cb(f"Reconnecting to {network.display_name(uri)}…")
                     target = library.reconnect(root, network.resolve)
             if not store.has_library(target):
