@@ -112,6 +112,7 @@ def read_levels(path, duration=None, progress_cb=None, cancel: threading.Event |
         "-map", "[bass]", "-f", "null", "-",
     ]
 
+    proc = None
     try:
         try:
             proc = subprocess.Popen(
@@ -120,6 +121,7 @@ def read_levels(path, duration=None, progress_cb=None, cancel: threading.Event |
             )
         except OSError as exc:
             raise LevelsError(f"could not run ffmpeg: {exc}") from exc
+        procs.track(proc)
 
         # stderr is drained on its own thread: -v error keeps it short, but a
         # file with a damaged stream can still fill the pipe and stall ffmpeg.
@@ -158,6 +160,8 @@ def read_levels(path, duration=None, progress_cb=None, cancel: threading.Event |
         except OSError as exc:
             raise LevelsError(f"ffmpeg wrote no levels: {exc}") from exc
     finally:
+        if proc is not None:
+            procs.untrack(proc)
         for file in (full_file, bass_file):
             file.unlink(missing_ok=True)
         work.rmdir()

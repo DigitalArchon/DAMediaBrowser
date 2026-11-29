@@ -304,6 +304,48 @@ raise SystemExit(app._leave(3))
         assert ended.returncode == 3
         assert done.exists()
 
+    def test_quitting_leaves_no_program_behind(self, tmp_path):
+        # An export's ffprobe waiting on a hard NFS mount whose server has gone,
+        # when the app quits: left to it, it waited on as an orphan until the
+        # share answered (seen on Fedora 44, 2026-11-29). The app quits with a
+        # worker still in it, as there; the program is ended with it.
+        import os
+        import subprocess
+        import sys
+
+        pid_file = tmp_path / "pid"
+        sleeper = (f"import os, time; open({str(pid_file)!r}, 'w').write(str(os.getpid())); "
+                   "time.sleep(60)")
+        script = f"""
+import os, sys, threading, time
+from mediabrowser.core import procs
+from mediabrowser.gui import app
+threading.Thread(target=procs.run, args=([sys.executable, "-c", {sleeper!r}],),
+                 kwargs=dict(timeout=60, capture_output=True), daemon=False).start()
+while not os.path.exists({str(pid_file)!r}):
+    time.sleep(0.05)
+raise SystemExit(app._leave(0))
+"""
+        ended = subprocess.run([sys.executable, "-c", script], timeout=60,
+                               cwd=str(__import__("pathlib").Path(__file__).parent.parent))
+        pid = int(pid_file.read_text())
+        try:
+            assert ended.returncode == 0
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            else:
+                pytest.fail("the program the app started outlived it")
+        finally:
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+
     def test_with_nothing_at_work_it_ends_as_usual(self):
         import subprocess
         import sys

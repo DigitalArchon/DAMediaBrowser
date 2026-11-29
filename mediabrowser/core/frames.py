@@ -121,6 +121,7 @@ def run_ffmpeg(args, feed=None, timeout: float = TIMEOUT_SECONDS) -> tuple[int |
         )
     except OSError:
         return None, b""
+    procs.track(proc)
     stop = threading.Event()
     killed = threading.Event()
     timer = threading.Timer(timeout, lambda: (killed.set(), stop.set(), proc.kill()))
@@ -159,6 +160,7 @@ def run_ffmpeg(args, feed=None, timeout: float = TIMEOUT_SECONDS) -> tuple[int |
                 killed.set()
                 procs.end(proc, close=False)
     finally:
+        procs.untrack(proc)
         stop.set()
         timer.cancel()
         if writer is not None:

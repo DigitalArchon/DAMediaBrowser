@@ -325,6 +325,15 @@ def _run(args, src: Source, duration: float, cancel, progress_cb) -> None:
         )
     except OSError as exc:
         raise ExportError(f"could not run ffmpeg: {exc}") from exc
+    procs.track(proc)
+    try:
+        _follow(proc, src, duration, cancel, progress_cb)
+    finally:
+        procs.untrack(proc)
+
+
+def _follow(proc, src: Source, duration: float, cancel, progress_cb) -> None:
+    """ffmpeg's progress, until it ends or `cancel` is set."""
     errors: list[bytes] = []
     drain = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)
     drain.start()

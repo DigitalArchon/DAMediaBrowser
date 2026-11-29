@@ -9,10 +9,15 @@ limit. A program that is waiting on a network share whose server has gone
 "timeout of 20 seconds" became a wait for good. Here a program killed is
 given END_SECONDS to go; one that hasn't is left to go when it can, its
 output let go of, and the caller carries on.
+
+And none is left behind when the app quits: one still running then is killed
+(track, _end_all). Left to it, a program waiting on a hard-mounted share that
+has gone (NFS) waited on, an orphan, until the share answered.
 """
 
 from __future__ import annotations
 
+import atexit
 import subprocess
 import threading
 import time
@@ -21,6 +26,36 @@ import time
 END_SECONDS = 2.0
 # How often a program that can be called off (run's `cancel`) is checked on.
 CANCEL_POLL_SECONDS = 0.1
+
+_live_lock = threading.Lock()
+# The programs running that are killed if the app quits first.
+_live: set[subprocess.Popen] = set()
+
+
+def track(proc: subprocess.Popen) -> subprocess.Popen:
+    """`proc`, to be killed if the app quits while it runs; `untrack` it once
+    done with it."""
+    with _live_lock:
+        _live.add(proc)
+    return proc
+
+
+def untrack(proc: subprocess.Popen) -> None:
+    with _live_lock:
+        _live.discard(proc)
+
+
+@atexit.register
+def _end_all() -> None:
+    """The app is quitting: every program it started that is still running
+    is killed, not waited for."""
+    with _live_lock:
+        live = list(_live)
+    for proc in live:
+        try:
+            proc.kill()
+        except OSError:
+            pass
 
 
 def end(proc: subprocess.Popen, close: bool = True) -> None:
@@ -54,7 +89,8 @@ def run(args, *, timeout: float, input=None, capture_output: bool = False, stdin
         stdout = stderr = subprocess.PIPE
     if input is not None:
         stdin = subprocess.PIPE
-    proc = subprocess.Popen(args, stdin=stdin, stdout=stdout, stderr=stderr, text=text, env=env)
+    proc = track(subprocess.Popen(args, stdin=stdin, stdout=stdout, stderr=stderr, text=text,
+                                  env=env))
     deadline = time.monotonic() + timeout
     try:
         while True:
@@ -75,6 +111,8 @@ def run(args, *, timeout: float, input=None, capture_output: bool = False, stdin
     except BaseException:
         end(proc)
         raise
+    finally:
+        untrack(proc)
     done = subprocess.CompletedProcess(args, proc.returncode, out, err)
     if check:
         done.check_returncode()

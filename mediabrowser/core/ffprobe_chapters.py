@@ -32,19 +32,24 @@ def _run_ffprobe(args, cancel=None):
         )
     except OSError as exc:
         raise ProbeError(str(exc)) from exc
+    procs.track(proc)
     waited = 0.0
-    while True:
-        try:
-            stdout, stderr = proc.communicate(timeout=CANCEL_POLL_SECONDS)
-            return proc.returncode, stdout, stderr
-        except subprocess.TimeoutExpired:
-            waited += CANCEL_POLL_SECONDS
-            cancelled = cancel is not None and cancel.is_set()
-            if cancelled or waited >= TIMEOUT_SECONDS:
-                procs.end(proc)
-                if cancelled:
-                    raise Cancelled("cancelled") from None
-                raise ProbeError(f"ffprobe took longer than {TIMEOUT_SECONDS}s") from None
+    try:
+        while True:
+            try:
+                stdout, stderr = proc.communicate(timeout=CANCEL_POLL_SECONDS)
+                return proc.returncode, stdout, stderr
+            except subprocess.TimeoutExpired:
+                waited += CANCEL_POLL_SECONDS
+                cancelled = cancel is not None and cancel.is_set()
+                if cancelled or waited >= TIMEOUT_SECONDS:
+                    procs.end(proc)
+                    if cancelled:
+                        raise Cancelled("cancelled") from None
+                    raise ProbeError(
+                        f"ffprobe took longer than {TIMEOUT_SECONDS}s") from None
+    finally:
+        procs.untrack(proc)
 
 
 def read_regular_file_info(path, cancel=None) -> dict:
