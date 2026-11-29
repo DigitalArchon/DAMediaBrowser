@@ -171,9 +171,11 @@ def _probe_input(video) -> list[str] | None:
     return [str(video["path"])]
 
 
-def audio_streams(video) -> list[dict]:
+def audio_streams(video, cancel: threading.Event | None = None) -> list[dict]:
     """The video's audio streams, in order: [{"channels", "sample_fmt"}],
-    and for a DVD's, the "map" ffmpeg knows each by in its VOBs."""
+    and for a DVD's, the "map" ffmpeg knows each by in its VOBs. Setting
+    `cancel` ends ffprobe at once: on a share that has gone it waits as long
+    as ffmpeg would, and a Stop must not leave it waiting out its timeout."""
     if video.get("type") == "dvd":
         from . import dvd
 
@@ -186,7 +188,7 @@ def audio_streams(video) -> list[dict]:
             ["ffprobe", "-v", "error", "-select_streams", "a",
              "-show_entries", "stream=channels,sample_fmt", "-of", "json", *args],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,
-            env=hostenv.host_env(),
+            env=hostenv.host_env(), cancel=cancel,
         )
         streams = safejson.loads(proc.stdout or "{}").get("streams") or []
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
@@ -371,7 +373,7 @@ def export_songs(video, songs, fmt: str, tags: Tags, *, cover: Path | None = Non
     """Write each song in turn. `progress_cb` gets (songs done, of how
     many, overall fraction). Returns the files written; one already there
     is replaced unless `skip_existing`."""
-    stream = choose_stream(audio_streams(video))
+    stream = choose_stream(audio_streams(video, cancel))
     written = []
     total = len(songs)
     for done, song in enumerate(songs):

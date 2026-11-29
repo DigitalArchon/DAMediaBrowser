@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import subprocess
 import threading
+import time
 
 # How long a program killed is waited for before it is left to it.
 END_SECONDS = 2.0
+# How often a program that can be called off (run's `cancel`) is checked on.
+CANCEL_POLL_SECONDS = 0.1
 
 
 def end(proc: subprocess.Popen, close: bool = True) -> None:
@@ -42,18 +45,32 @@ def end(proc: subprocess.Popen, close: bool = True) -> None:
 
 def run(args, *, timeout: float, input=None, capture_output: bool = False, stdin=None,
         stdout=None, stderr=None, text: bool = False, env=None,
-        check: bool = False) -> subprocess.CompletedProcess:
+        check: bool = False, cancel=None) -> subprocess.CompletedProcess:
     """As subprocess.run, for the arguments the app uses; a program that
-    takes longer than `timeout` is ended (see `end`) and TimeoutExpired raised."""
+    takes longer than `timeout` is ended (see `end`) and TimeoutExpired raised.
+    So is one still running when `cancel` (a threading.Event) is set: a Stop
+    doesn't wait out the timeout of a program waiting on a share that has gone."""
     if capture_output:
         stdout = stderr = subprocess.PIPE
     if input is not None:
         stdin = subprocess.PIPE
     proc = subprocess.Popen(args, stdin=stdin, stdout=stdout, stderr=stderr, text=text, env=env)
+    deadline = time.monotonic() + timeout
     try:
-        out, err = proc.communicate(input, timeout=timeout)
+        while True:
+            left = max(0.0, deadline - time.monotonic())
+            try:
+                # Asked again after a timeout, communicate loses nothing.
+                out, err = proc.communicate(
+                    input, timeout=left if cancel is None else min(left, CANCEL_POLL_SECONDS))
+                break
+            except subprocess.TimeoutExpired:
+                called_off = cancel is not None and cancel.is_set()
+                if time.monotonic() < deadline and not called_off:
+                    continue
+                end(proc)
+                raise subprocess.TimeoutExpired(args, timeout) from None
     except subprocess.TimeoutExpired:
-        end(proc)
         raise
     except BaseException:
         end(proc)

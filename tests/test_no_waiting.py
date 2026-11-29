@@ -220,6 +220,31 @@ class TestExportAudio:
                               audio_export.Source(args=[]), 100.0, cancel, None)
         assert time.monotonic() - start < 3
 
+    def test_stop_ends_the_probe_for_audio_streams(self, tmp_path, monkeypatch):
+        # Before the first song, ffprobe is asked which audio streams the video
+        # has. On a share that has gone it waits as ffmpeg would (seen on a
+        # hard NFS mount, 2026-11-29): Stop ends it, not its own timeout.
+        import os
+
+        from mediabrowser.core import audio_export
+        from tests.test_audio_export import video
+
+        fake = tmp_path / "bin" / "ffprobe"
+        fake.parent.mkdir()
+        fake.write_text("#!/bin/sh\nexec sleep 60\n")
+        fake.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ.get('PATH', '')}")
+        monkeypatch.setattr(audio_export, "PROBE_TIMEOUT_SECONDS", 6)
+        songs = audio_export.plan(video(), [0], tmp_path / "Phone", audio_export.FLAC)
+        cancel = threading.Event()
+        threading.Timer(0.2, cancel.set).start()
+        start = time.monotonic()
+        with pytest.raises(audio_export.Cancelled):
+            audio_export.export_songs(video(), songs, audio_export.FLAC,
+                                      audio_export.Tags("Glass Harbor"), cancel=cancel)
+        assert time.monotonic() - start < 3
+        assert not (tmp_path / "Phone").exists() or not list((tmp_path / "Phone").rglob("*.flac"))
+
     def test_the_dialog_closes_when_the_export_wont_stop(self, app, tmp_path, monkeypatch):
         from PySide6.QtWidgets import QApplication, QDialog
 
@@ -350,6 +375,30 @@ class TestAProgramThatWontEnd:
         with pytest.raises(ffprobe_chapters.ProbeError):
             ffprobe_chapters._run_ffprobe([sys.executable, *self.SLEEPER])
         assert time.monotonic() - start < 3
+
+    def test_a_program_called_off_is_ended_at_once(self):
+        import subprocess
+        import sys
+
+        from mediabrowser.core import procs
+
+        cancel = threading.Event()
+        threading.Timer(0.2, cancel.set).start()
+        start = time.monotonic()
+        with pytest.raises(subprocess.TimeoutExpired):
+            procs.run([sys.executable, *self.SLEEPER], timeout=30, capture_output=True,
+                      env=None, cancel=cancel)
+        assert time.monotonic() - start < 2
+
+    def test_a_program_not_called_off_runs_to_its_end(self):
+        import sys
+
+        from mediabrowser.core import procs
+
+        done = procs.run([sys.executable, "-c", "import time; time.sleep(0.5); print('done')"],
+                         capture_output=True, text=True, timeout=30,
+                         cancel=threading.Event())
+        assert (done.returncode, done.stdout) == (0, "done\n")
 
     def test_a_program_that_ends_is_unchanged(self):
         import sys
