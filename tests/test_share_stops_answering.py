@@ -295,6 +295,65 @@ class TestAnExport:
         assert share.asked == []
 
 
+class TestTheWindow:
+    @pytest.fixture
+    def two_libraries(self, window, tmp_path):
+        from mediabrowser.core import library, store
+
+        here, away = tmp_path / "Meadow", tmp_path / "nas" / "Harbor"
+        for root, name in ((here, "Silver Rain"), (away, "Copper Hymn")):
+            data = store.default_library(str(root))
+            data["videos"] = {name: _video(root / f"{name}.mkv", name)}
+            store.save_library(data)
+        window.show_libraries([str(here), str(away)])
+        window._presence = library.Presence(not_connected=(str(away),))
+        return window, str(here), str(away)
+
+    def test_done_says_which_were_left_out(self, two_libraries, monkeypatch):
+        from PySide6.QtWidgets import QApplication
+
+        from mediabrowser.core import library, store
+        from tests.test_chapters_dialog import pump
+
+        window, here, away = two_libraries
+        scanned = []
+
+        def rescan(root_path, **kwargs):
+            scanned.append(root_path)
+            return store.load_library_for_root(root_path)
+
+        monkeypatch.setattr(library, "rescan", rescan)
+        window.rescan()
+        assert pump(QApplication.instance(), lambda: not window._scanning, 5)
+        assert scanned == [here]
+        text = window.status_label.text()
+        assert text.startswith("Done. 1 video found.")
+        assert "Harbor wasn't rescanned: not connected." in text
+
+    def test_a_failed_rescan_looks_again(self, two_libraries, monkeypatch):
+        from PySide6.QtWidgets import QApplication
+
+        from mediabrowser.core import library
+        from mediabrowser.gui.main_window import MainWindow
+        from tests.test_chapters_dialog import pump
+
+        window, here, away = two_libraries
+        assert pump(QApplication.instance(), lambda: not window.looking_for_files(), 15)
+        window._presence = library.Presence()      # not known yet to be away
+        warned, looked = [], []
+        monkeypatch.setattr(MainWindow, "_warn", lambda self, title, text: warned.append(text))
+        monkeypatch.setattr(window, "_look_for_files", lambda: looked.append(True))
+
+        def rescan(root_path, **kwargs):
+            raise library.LibraryUnavailable(f"{root_path} isn't available right now.")
+
+        monkeypatch.setattr(library, "rescan", rescan)
+        window.rescan()
+        assert pump(QApplication.instance(), lambda: not window._scanning, 5)
+        assert warned and "isn't available right now" in warned[0]
+        assert looked
+
+
 # As a share whose server has just gone: a stat or a listing is still answered
 # from what the kernel remembers of it; the space on it (statvfs) is asked of
 # the server, which doesn't answer (seen on NFS and SMB, Nov 2026).

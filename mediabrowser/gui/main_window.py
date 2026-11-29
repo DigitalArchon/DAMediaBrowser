@@ -221,6 +221,8 @@ class MainWindow(QMainWindow):
         self._identify_dialog = None
         # A catalog from elsewhere the last scan carried over, to say so.
         self._adopted = None
+        # The libraries on show that the scan under way left out: not connected.
+        self._skipped: list[str] = []
         # Videos being identified from their right-click menu.
         self._identifying_videos: set[str] = set()
 
@@ -1445,6 +1447,7 @@ class MainWindow(QMainWindow):
                 f"Not rescanned: {' and '.join(self._library_name(r) for r in away)} "
                 f"{'is' if len(away) == 1 else 'are'}n't connected.", "warning")
             return
+        self._skipped = away
 
         self._scanning = True
         self._scan_cancel = cancel = threading.Event()
@@ -1548,6 +1551,10 @@ class MainWindow(QMainWindow):
         if moved:
             text += (f" {moved} had been moved or renamed - their titles and chapters "
                      "came with them.")
+        skipped, self._skipped = self._skipped, []
+        if skipped:
+            text += (f" {' and '.join(self._library_name(r) for r in skipped)} "
+                     f"{'was' if len(skipped) == 1 else 'were'}n't rescanned: not connected.")
         adopted, self._adopted = self._adopted, None
         if adopted is not None:
             text += (f" Its names came across from the catalog made at {adopted.old_root} "
@@ -1556,11 +1563,16 @@ class MainWindow(QMainWindow):
 
     def _on_scan_failed(self, message: str) -> None:
         cancelled = self._scan_cancel is not None and self._scan_cancel.is_set()
+        self._skipped = []
         self._end_scan()
         if cancelled:
             self._set_status("Scan cancelled - nothing was changed.")
             return
         self._set_status("Not rescanned - nothing was changed.", "error")
+        # Most often a library whose share has gone: looked at again, it shows
+        # as not connected, and the next rescan leaves it out instead of
+        # waiting on it again.
+        self._look_for_files()
         self._warn("Couldn't rescan", message)
 
     def _end_scan(self) -> None:

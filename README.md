@@ -1101,8 +1101,9 @@ audio, Detect Chapters' measuring and an export end by themselves when the
 share they read from stops answering: once one has stood still for 10
 seconds, the share is asked, and if it doesn't answer it is taken as gone
 and said so (a long film being read, however slowly, is never cut short).
-Quitting ends the app, and any program it started, even with work still
-under way.
+A rescan that fails that way looks at the library again, so it shows as
+not connected and the next rescan leaves it out. Quitting ends the app,
+and any program it started, even with work still under way.
 
 ## Credits
 
@@ -1135,7 +1136,7 @@ not bundled: they are the system's own.
 ## Development
 
 ```
-.venv/bin/python -m pytest      # 1,792 tests; Qt runs offscreen, no display needed
+.venv/bin/python -m pytest      # 1,794 tests; Qt runs offscreen, no display needed
 .venv/bin/ruff check .
 ```
 
