@@ -45,6 +45,7 @@ key has changed.
 
 import hashlib
 import json
+import re
 import secrets
 import threading
 from contextlib import contextmanager
@@ -573,7 +574,9 @@ class PrivateModeClient:
             raise PrivacyError("nano-gpt's Private Mode check was not JSON") from e
         scope = str(data.get("cacheScope") or "").strip()
         upstream = str(data.get("upstreamModel") or "").strip()
-        if len(scope) != 64 or not upstream:
+        # 64 hexadecimal characters, as the proxy holds it (its preflight.js): until Dec
+        # 2026 only the length was checked.
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", scope) or not upstream:
             raise PrivacyError("nano-gpt's Private Mode check did not say where to send it")
         return scope, upstream
 

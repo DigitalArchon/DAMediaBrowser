@@ -1141,6 +1141,23 @@ class TestTheRealSealedClient:
                 "has moved, put its new address in Settings → AI.") in str(caught.value)
         assert "pw" not in str(caught.value) and sent == []
 
+    def test_a_cache_scope_that_isnt_64_hexadecimal_characters_sends_nothing(self, endpoint):
+        """As the proxy holds it (preflight.js): the scope is hashed into a header, so a
+        malformed one says the relay didn't establish cache isolation."""
+        import httpx
+        sent = []
+        for scope in ("zz" * 32, "ab" * 31, " " + "ab" * 32 + "x", "ab" * 31 + "a٠"):
+            client = sealed.PrivateModeClient(
+                BASE, "sk-1", enclave=sealed.Enclave(sealed.relay_url(BASE),
+                                                     verifier=lambda *a: self.verified()),
+                transport_factory=lambda key, route: httpx.MockTransport(sent.append),
+                preflight_client=httpx.Client(transport=httpx.MockTransport(
+                    lambda r, s=scope: httpx.Response(
+                        200, json={"cacheScope": s, "upstreamModel": "glm-5.3"}))))
+            with pytest.raises(ai.AIError, match="did not say where to send it"):
+                ai.chat([], self.settings_with(client))
+        assert sent == []
+
     def test_a_line_that_never_ends_is_refused(self, endpoint, monkeypatch):
         """No line of the sealed stream is held past netguard.MAX_LINE_BYTES: httpx's
         iter_lines held one however long it ran."""
