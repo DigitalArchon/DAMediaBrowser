@@ -55,10 +55,13 @@ from .sealed import (
     CACHE_SECRET_FIELD,
     CONNECT_TIMEOUT,
     INSTALL_HINT,
+    REFUSED_UNREAD,
     Enclave,
     PrivateModeClient,
     _body,
     _error_text,
+    _redirect_errors,
+    _redirect_refused,
     _redirected,
     _sealing_transport,
     _unasked_coding,
@@ -478,6 +481,7 @@ class TinfoilDirectClient:
         from ehbp import EHBPError, KeyConfigMismatchError
 
         model = str(model).strip()
+        redirect_errors = _redirect_errors()
         for attempt in (0, 1):
             verified = self.enclave.current()
             if verified is not self._attested:
@@ -510,6 +514,9 @@ class TinfoilDirectClient:
                     raise PrivacyError(f"Tinfoil's router refused our key twice: "
                                        f"{unsealed_words(e)}") from e
                 continue
+            except redirect_errors as e:
+                # A redirect, refused by EHBP itself (tinfoil-ehbp 0.7.1): said as one.
+                raise PrivacyError(_redirect_refused(self.endpoint, e)) from e
             except EHBPError as e:
                 raise PrivacyError(f"the encrypted reply could not be opened: {e}") from e
             except httpx.TimeoutException as e:
@@ -540,8 +547,8 @@ class TinfoilDirectClient:
             if not 200 <= response.status_code < 300:
                 response.close()
                 if 300 <= response.status_code < 400:
-                    raise PrivacyError(_redirected(self.endpoint, response) + " The "
-                                       "sealed request was refused unread")
+                    raise PrivacyError(_redirected(self.endpoint, response)
+                                       + REFUSED_UNREAD)
                 raise PrivacyError(f"Tinfoil answered HTTP {response.status_code} "
                                    f"instead of a sealed reply, which was refused unread")
             try:

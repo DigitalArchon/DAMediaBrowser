@@ -1146,7 +1146,7 @@ not bundled: they are the system's own.
 ## Development
 
 ```
-.venv/bin/python -m pytest      # 1,841 tests; Qt runs offscreen, no display needed
+.venv/bin/python -m pytest      # 1,844 tests; Qt runs offscreen, no display needed
 .venv/bin/ruff check .
 ```
 

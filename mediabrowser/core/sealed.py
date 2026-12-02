@@ -215,6 +215,26 @@ def _redirected(url, response):
     return netguard.redirected(url, target, response.status_code)
 
 
+REFUSED_UNREAD = " The sealed request was refused unread"
+
+
+def _redirect_refused(url, error):
+    """What a sealed request answered with a redirect says when EHBP refused it first
+    (tinfoil-ehbp 0.7.1's UnexpectedRedirectError, whose words are "status 307 in
+    response to an encrypted request"): redirected, not followed, refused unread, as
+    _redirected says it, but with no Location to hand. _sealing_transport's own check
+    comes first and has one; this is for a transport without it."""
+    status = re.search(r"\b(3\d\d)\b", str(error))
+    return netguard.redirected(url, "", status[1] if status else "3xx") + REFUSED_UNREAD
+
+
+def _redirect_errors():
+    """tinfoil-ehbp's error for a redirect, from 0.7.1; nothing to catch on an older one
+    still installed for a run from source (tools/install-private-mode.sh)."""
+    import ehbp
+    return getattr(ehbp, "UnexpectedRedirectError", ())
+
+
 # The guard of Tinfoil's SDK and of Sigstore's trust root: the DA apps' shared module, held
 # to SealedLore's copy (tests/test_shared_code.py), given netguard's reading of this machine
 # and its network.
@@ -418,7 +438,12 @@ def _sealing_transport(public_key, route=None):
     unsealed, for nano-gpt's relay to read - as it would anything another version of it
     left unsealed. So the transport under it refuses any request that does not carry
     EHBP's encapsulated key: nothing goes to the enclave but what was sealed to it, as
-    in the other apps' copies of this client (DA Vibe Manager's, Nov 2026)."""
+    in the other apps' copies of this client (DA Vibe Manager's, Nov 2026).
+
+    It refuses a redirect too, unread, before EHBP sees it: tinfoil-ehbp 0.7.1 refuses
+    one itself, but says only "status 307 in response to an encrypted request", which
+    read as a reply that came back and could not be opened (until Dec 2026). Said here,
+    it is what happened, with where it pointed."""
     import httpx
     from ehbp import EHBPTransport
     from ehbp.protocol import ENCAPSULATED_KEY_HEADER
@@ -428,7 +453,12 @@ def _sealing_transport(public_key, route=None):
             if ENCAPSULATED_KEY_HEADER not in request.headers:  # read case-insensitively
                 raise PrivacyError("a request to the enclave was not sealed, so it was "
                                    "refused, and nothing was sent")
-            return super().handle_request(request)
+            response = super().handle_request(request)
+            if 300 <= response.status_code < 400:
+                response.close()
+                raise PrivacyError(_redirected(str(request.url), response)
+                                   + REFUSED_UNREAD)
+            return response
 
     inner = SealedOnly(proxy=route, limits=httpx.Limits(max_keepalive_connections=0))
     return EHBPTransport.from_public_key_hex(public_key, inner=inner)
@@ -533,8 +563,8 @@ class PrivateModeClient:
                 transport=self._transport_factory(verified.hpke_public_key, route),
                 timeout=httpx.Timeout(self.request_timeout, connect=CONNECT_TIMEOUT),
                 # A redirect would carry the sealed body somewhere else, so none is
-                # followed: it comes back as the 3xx it is, which request() refuses
-                # unread, as it refuses anything but a 2xx.
+                # followed: _sealing_transport refuses it unread, and request() refuses
+                # anything but a 2xx that comes past it.
                 follow_redirects=False)
             self._client_key = wanted
         return self._client
@@ -595,6 +625,7 @@ class PrivateModeClient:
 
         if not is_private_mode(model):
             raise PrivacyError(f"{model} is not a Private Mode model; nothing was sent")
+        redirect_errors = _redirect_errors()
         for attempt in (0, 1):
             verified = self.enclave.current()
             if verified is not self._attested:
@@ -632,6 +663,8 @@ class PrivateModeClient:
                     raise PrivacyError(f"the enclave refused our key twice: "
                                        f"{unsealed_words(e)}") from e
                 continue
+            except redirect_errors as e:
+                raise PrivacyError(_redirect_refused(self.endpoint, e)) from e
             except EHBPError as e:
                 raise PrivacyError(f"the encrypted reply could not be opened: {e}") from e
             except httpx.TimeoutException as e:
@@ -668,13 +701,14 @@ class PrivateModeClient:
                 # other that carried no response nonce just as it came, unsealed (ehbp's
                 # response_nonce_for_status), so a 3xx marked as Private Mode with a
                 # plaintext stream in it would have been read, and shown, as a sealed
-                # reply. 0.7.1 refuses a 3xx itself (an EHBPError, above): this is the
-                # second line.
+                # reply. A 3xx is now refused before it gets here, by
+                # _sealing_transport and by 0.7.1 itself (caught above, and said as a
+                # redirect): this is the last line, for a transport without either.
                 response.close()
                 if 300 <= response.status_code < 400:
                     # Not followed (follow_redirects=False): said, and where it pointed.
-                    raise PrivacyError(_redirected(self.endpoint, response) + " The "
-                                       "sealed request was refused unread")
+                    raise PrivacyError(_redirected(self.endpoint, response)
+                                       + REFUSED_UNREAD)
                 raise PrivacyError(f"nano-gpt's relay answered HTTP "
                                    f"{response.status_code} instead of a sealed reply, "
                                    f"which was refused unread")

@@ -1022,6 +1022,52 @@ needs_sdk = pytest.mark.skipif(not _sdk(), reason="Tinfoil's client is not insta
                                                   "(tools/install-private-mode.sh)")
 
 
+def redirecting_server(add_cleanup, location="https://elsewhere.example/next"):
+    """A server on this machine answering every POST with a 307 to `location`, a
+    plaintext stream after it, marked as Private Mode: what a relay that redirects a
+    sealed request might send. Each request's body is read whole first, so the answer is
+    never cut off by a reset. Returns its address and the headers of each request, as it
+    got them; stopped by `add_cleanup` (a test's addCleanup, or pytest's addfinalizer).
+    From DA Assistant's tests/support.py."""
+    import http.server
+    import threading
+
+    seen = []
+
+    class Redirecting(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append({name.lower(): value for name, value in self.headers.items()})
+            if self.headers.get("Content-Length"):
+                self.rfile.read(int(self.headers["Content-Length"]))
+            else:                                   # chunked: EHBP streams its frames
+                while True:
+                    size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+                    if not size:
+                        self.rfile.readline()
+                        break
+                    self.rfile.read(size)
+                    self.rfile.readline()
+            body = (b'data: {"choices":[{"delta":{"content":"the plaintext"}}]}\n\n'
+                    b"data: [DONE]\n\n")
+            self.send_response(307)
+            self.send_header("Location", location)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("x-nanogpt-private-mode", "tinfoil")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirecting)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    add_cleanup(server.server_close)
+    add_cleanup(server.shutdown)
+    return f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions", seen
+
+
 @needs_sdk
 class TestTheRealSealedClient:
     """sealed.PrivateModeClient itself, its enclave and transport mocked: from
@@ -1123,6 +1169,61 @@ class TestTheRealSealedClient:
             103, headers={"x-nanogpt-private-mode": "tinfoil"}, content=self.stream_body()))
         with pytest.raises(ai.AIError, match="HTTP 103 instead of a sealed reply"):
             ai.chat([], self.settings_with(client))
+
+    def test_a_redirect_through_the_real_ehbp_is_said_as_a_redirect(self, endpoint,
+                                                                     request, monkeypatch):
+        """tinfoil-ehbp 0.7.1 refuses a 3xx to a sealed request itself, and said only
+        "the encrypted reply could not be opened: status 307 in response to an encrypted
+        request", as though a reply had come back and failed to open (until Dec 2026).
+        Through the transport the app uses, against a server that answers 307: said as a
+        redirect, where it pointed, refused unread. From DA Assistant's 420ff8c."""
+        import httpx
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from ehbp.protocol import ENCAPSULATED_KEY_HEADER
+        url, seen = redirecting_server(request.addfinalizer)
+        key = X25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+        client = sealed.PrivateModeClient(
+            BASE, "sk-1", enclave=sealed.Enclave(sealed.relay_url(BASE),
+                                                 verifier=lambda *a: self.verified(key)),
+            preflight_client=httpx.Client(transport=httpx.MockTransport(
+                lambda r: httpx.Response(200, json={"cacheScope": "c" * 64,
+                                                    "upstreamModel": "glm-5.3"}))))
+        monkeypatch.setattr(sealed.PrivateModeClient, "endpoint", url)
+        with pytest.raises(PrivacyError, match=r"redirected \(HTTP 307\) to "
+                           r"https://elsewhere\.example/next\. Nothing was sent there.* "
+                           r"The sealed request was refused unread$") as caught:
+            with client.request(self.MODEL, {"messages": [{"role": "user",
+                                                           "content": "hi"}]}):
+                pytest.fail("a 307 was opened")
+        assert "could not be opened" not in str(caught.value)
+        assert "plaintext" not in str(caught.value)
+        assert len(seen) == 1
+        assert ENCAPSULATED_KEY_HEADER.lower() in seen[0], "the request went unsealed"
+
+    def test_a_redirect_ehbp_refuses_itself_is_said_as_a_redirect(self, endpoint):
+        """Where EHBP refuses the 3xx before the app's own transport could (any transport
+        without its check): still a redirect, not followed, refused unread."""
+        import httpx
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from ehbp import EHBPTransport
+        key = X25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+        relay = httpx.MockTransport(lambda r: httpx.Response(
+            307, headers={"location": "https://elsewhere.example/next",
+                          "x-nanogpt-private-mode": "tinfoil"},
+            content=self.stream_body()))
+        client = sealed.PrivateModeClient(
+            BASE, "sk-1", enclave=sealed.Enclave(sealed.relay_url(BASE),
+                                                 verifier=lambda *a: self.verified(key)),
+            transport_factory=lambda key, route: EHBPTransport.from_public_key_hex(
+                key, inner=relay),
+            preflight_client=httpx.Client(transport=httpx.MockTransport(
+                lambda r: httpx.Response(200, json={"cacheScope": "c" * 64,
+                                                    "upstreamModel": "glm-5.3"}))))
+        with pytest.raises(PrivacyError, match=r"redirected \(HTTP 307\).* The sealed "
+                                               r"request was refused unread$") as caught:
+            with client.request(self.MODEL, {"messages": []}):
+                pytest.fail("a 307 was opened")
+        assert "could not be opened" not in str(caught.value)
 
     def test_a_redirected_preflight_is_said_and_nothing_is_sealed(self, endpoint):
         import httpx
