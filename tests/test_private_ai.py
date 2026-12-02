@@ -1324,6 +1324,13 @@ class TestTheRelaysContract:
         assert sealed.ALLOWED_FIELDS <= set(contract["body_fields"])
         assert sealed.CACHE_SECRET_FIELD not in contract["body_fields"]
 
+    def test_the_private_models_we_suggest_are_ones_the_proxy_knows(self, contract):
+        """Privacy Mode's own list is the relay's; the ones Settings suggests, the default
+        among them, are on the proxy's too (0.2.32: private/kimi-k3-1-pro, which
+        replaced private/kimi-k3 on Nov 11 2026)."""
+        assert ai.DEFAULT_PRIVATE_MODEL in ai.PRIVATE_RECOMMENDED
+        assert set(ai.PRIVATE_RECOMMENDED) <= set(contract["models"])
+
     def test_every_header_we_name_is_one_the_proxy_sends_or_reads(self, contract):
         import inspect
         source = inspect.getsource(sealed)
