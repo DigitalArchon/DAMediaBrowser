@@ -762,6 +762,9 @@ def _error_text(body, status):
 # How each family's router spells reasoning effort (the proxy's requestTransforms.js).
 # GLM and Kimi take low, high or max; medium has no spelling of its own there.
 _EFFORT = {"low": "low", "minimal": "low", "medium": "high", "high": "high", "max": "max"}
+# The efforts Inkling's chat template takes (the proxy's inklingReasoning.js).
+_INKLING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max",
+                              "auto"})
 
 
 def shape_body(payload, model, upstream):
@@ -801,6 +804,16 @@ def shape_body(payload, model, upstream):
             body.pop(key, None)
         if effort:
             body["reasoning_effort"] = _EFFORT.get(effort, "low")
+    elif upstream.startswith("inkling"):
+        # Inkling 2 Small (proxy 0.2.32, its inklingReasoning.js): the effort goes in the
+        # template, "none" when no effort is asked (this app's "not reasoning"), a level
+        # the template names as asked, and the model's own "high" for any other. Until
+        # Dec 2026 it was sent nothing, and reasoned at high on every call.
+        kwargs.pop("thinking", None)
+        kwargs.pop("enable_thinking", None)
+        kwargs["reasoning_effort"] = ("none" if not effort
+                                      else effort if effort in _INKLING_EFFORTS
+                                      else "high")
     if kwargs:
         body["chat_template_kwargs"] = kwargs
     return {key: value for key, value in body.items() if key in ALLOWED_FIELDS}

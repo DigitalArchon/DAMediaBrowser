@@ -1306,6 +1306,32 @@ class TestTheRealSealedClient:
                                   "private/deepseek-v4-1-flash", "deepseek-v4.1-flash")
         assert flash["chat_template_kwargs"] == {"thinking": False}
         assert "reasoning_effort" not in flash, "a model that thinks only when asked isn't"
+        # Kimi K3.1 Pro is shaped as Kimi K3 (proxy 0.2.29).
+        pro = sealed.shape_body({"messages": [], "temperature": 0.9,
+                                 "reasoning": {"effort": "low"}},
+                                "private/kimi-k3-1-pro", "kimi-k3-1-pro")
+        assert "temperature" not in pro and pro["reasoning_effort"] == "low"
+
+    def test_inkling_takes_its_effort_in_the_template(self):
+        """Inkling 2 Small (proxy 0.2.32, inklingReasoning.js): its effort in the chat
+        template, "none" when not reasoning, the model's "high" for a level it doesn't
+        name; never at the top level, and no thinking switch beside it."""
+        def inkling(effort=None, **payload):
+            payload = {"messages": [], **payload}
+            if effort is not None:
+                payload["reasoning"] = {"effort": effort}
+            body = sealed.shape_body(payload, "private/inkling-2-small", "inkling-2-small")
+            assert "reasoning" not in body and "reasoning_effort" not in body
+            return body["chat_template_kwargs"]
+
+        assert inkling() == {"reasoning_effort": "none"}
+        assert inkling("none") == {"reasoning_effort": "none"}
+        assert inkling("low") == {"reasoning_effort": "low"}
+        assert inkling("XHigh") == {"reasoning_effort": "xhigh"}
+        assert inkling("enormous") == {"reasoning_effort": "high"}
+        assert inkling("medium", chat_template_kwargs={"thinking": True,
+                                                       "enable_thinking": True}) \
+            == {"reasoning_effort": "medium"}
 
 
 class TestTheRelaysContract:
