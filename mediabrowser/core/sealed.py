@@ -661,11 +661,12 @@ class PrivateModeClient:
                 raise PrivacyError(f"HTTP {response.status_code}; nano-gpt's relay said "
                                    f"(unauthenticated, not the model): {text}")
             if not 200 <= response.status_code < 300:
-                # Only a 2xx reply is opened. EHBP hands on any other that carries no
-                # response nonce just as it came, unsealed (ehbp's
+                # Only a 2xx reply is opened. Until tinfoil-ehbp 0.7.1 EHBP handed on any
+                # other that carried no response nonce just as it came, unsealed (ehbp's
                 # response_nonce_for_status), so a 3xx marked as Private Mode with a
                 # plaintext stream in it would have been read, and shown, as a sealed
-                # reply.
+                # reply. 0.7.1 refuses a 3xx itself (an EHBPError, above): this is the
+                # second line.
                 response.close()
                 if 300 <= response.status_code < 400:
                     # Not followed (follow_redirects=False): said, and where it pointed.
