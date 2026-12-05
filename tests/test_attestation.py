@@ -2082,7 +2082,8 @@ TINFOIL = {
     "api_version": "aci/1",
     "upstream_name": "tinfoil",
     "verifier_id": "private-ai-verifier/tinfoil/v1",
-    "claims": {"extra": {"evidence_scope": "router"}, "gpu_attested": {"status": "unknown"}},
+    "claims": {"extra": {"evidence_scope": "router"},
+               "no_unattested_accelerators": {"status": "unknown"}},
     "established_at": 1_799_999_000,
     "expires_at": 1_800_002_600,
 }
@@ -2120,7 +2121,7 @@ class ProviderBehindAReply(unittest.TestCase):
         self.assertIn("Run by Tinfoil (as m): RedPill's record of its gateway's session says "
                       "its verifier (private-ai-verifier/tinfoil/v1) checked its router",
                       words)
-        self.assertIn("RedPill's record has no GPU attestation", words)
+        self.assertIn("RedPill's record does not say whether every GPU on it is attested", words)
         self.assertIn("That is RedPill's word, fetched from api.redpill.ai and matched to "
                       "the receipt the attested gateway signed", words)
         asked = server.records_asked
@@ -2144,6 +2145,24 @@ class ProviderBehindAReply(unittest.TestCase):
                                        sent_at=SENT).upstream)
         self.assertEqual(len(server.records_asked), 1)
 
+    def test_the_gpu_claim_is_read_by_its_new_name_or_its_old_one(self):
+        said = {"asserted": "RedPill's verifier found no GPU or NVSwitch on it outside its "
+                            "attestation",
+                "refuted": "RedPill's record says a GPU or NVSwitch on it is not attested"}
+        asserted, refuted = {"status": "asserted"}, {"status": "refuted"}
+        for claims, gpus in (({"no_unattested_accelerators": asserted}, "asserted"),
+                             # a gateway from before RedPill renamed it
+                             ({"gpu_attested": asserted}, "asserted"),
+                             ({"no_unattested_accelerators": refuted, "gpu_attested": asserted},
+                              "refuted")):
+            with self.subTest(claims=claims):
+                record = dict(TINFOIL, claims={"extra": {"evidence_scope": "router"}, **claims})
+                _client, found = self.named(FakeNanoGpt(aci="bound", receipts=True,
+                                                        record=record))
+                self.assertEqual(found.state, privacy.VERIFIED, found.detail)
+                self.assertEqual(found.upstream.gpus, gpus)
+                self.assertIn(said[gpus], privacy.upstream_words(found.upstream))
+
     def test_a_provider_label_is_redpills_name_without_its_number(self):
         self.assertEqual(privacy.upstream_label(privacy.TeeUpstream(name="phala-244")),
                          "Phala")
@@ -2153,8 +2172,8 @@ class ProviderBehindAReply(unittest.TestCase):
                          "somebody-new")
         words = privacy.upstream_words(privacy.TeeUpstream(
             name="phala-244", scope="model_instance", gpus="asserted"))
-        self.assertIn("checked the machine that ran the model; RedPill's verifier checked "
-                      "its GPUs", words)
+        self.assertIn("checked the machine that ran the model; RedPill's verifier found no GPU "
+                      "or NVSwitch on it outside its attestation", words)
 
     def test_a_record_that_cannot_be_read_or_believed_names_nobody(self):
         """Never a failed reply: the state is the gateway's check, and stands."""
