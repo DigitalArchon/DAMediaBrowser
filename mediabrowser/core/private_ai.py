@@ -867,7 +867,7 @@ class TeeUpstream:
     name: str = ""
     # The verifier RedPill's gateway checked that machine with, what it vouched for
     # ("model_instance", "router", "near-ai-gateway"), and what RedPill says of its GPUs
-    # ("asserted", "unknown").
+    # ("asserted": none attached is outside its attestation; "refuted"; "unknown").
     verifier: str = ""
     scope: str = ""
     gpus: str = ""
@@ -916,8 +916,11 @@ def upstream_words(upstream):
             else "its router, which passes requests on to the model" if scope == "router"
             else "its gateway, which passes requests on to the model" if "gateway" in scope
             else "it")
-    gpus = {"asserted": "RedPill's verifier checked its GPUs",
-            "unknown": "RedPill's record has no GPU attestation"}.get(upstream.gpus, "")
+    gpus = {
+        "asserted": "RedPill's verifier found no GPU or NVSwitch on it outside its attestation",
+        "refuted": "RedPill's record says a GPU or NVSwitch on it is not attested",
+        "unknown": "RedPill's record does not say whether every GPU on it is attested",
+    }.get(upstream.gpus, "")
     model = f" (as {upstream.model})" if upstream.model else ""
     return (f"Run by {upstream_label(upstream)}{model}: RedPill's record of its gateway's "
             f"session says its verifier ({upstream.verifier or 'unnamed'}) checked {what}"
@@ -973,7 +976,10 @@ def _session_record(session, session_id):
         raise PrivacyError("the record api.redpill.ai sent is not the one the receipt names")
     claims = record.get("claims") if isinstance(record.get("claims"), dict) else {}
     extra = claims.get("extra") if isinstance(claims.get("extra"), dict) else {}
-    gpus = claims.get("gpu_attested") if isinstance(claims.get("gpu_attested"), dict) else {}
+    # That no GPU or NVSwitch on it is outside its attestation; gateways before RedPill
+    # renamed it call it gpu_attested.
+    gpus = claims.get("no_unattested_accelerators", claims.get("gpu_attested"))
+    gpus = gpus if isinstance(gpus, dict) else {}
     found = _Record(
         name=unsealed_words(record.get("upstream_name") or "", 60),
         verifier=unsealed_words(record.get("verifier_id") or "", 80),
