@@ -1060,6 +1060,14 @@ at all — to a file of its own beside it, flushed to the disk, then put in
 its place — so a crash or a power cut never leaves one half written; so are
 the chapters, catalogs and songs you export.
 
+A library file or `settings.json` that can't be read is never written over.
+A damaged one is set aside beside where it was, as `<name>.unreadable`
+(then `.unreadable-2` and on), and the app says which library it was and
+where the file is kept; the library starts afresh when it's added again,
+or comes back from a backup with **File → Restore Library…**. One the disk
+couldn't give just now is left alone, and nothing is saved over it until it
+can be read.
+
 Choosing a folder or a file in the app's file dialogs leaves your desktop's
 list of recent files (`~/.local/share/recently-used.xbel`) as it was, where
 the dialog is GTK's (GNOME, Cinnamon) and would add to it, and the folders
