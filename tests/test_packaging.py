@@ -106,3 +106,55 @@ def test_the_builds_smoke_test_reads_no_keyring():
     text = BUILD.read_text(encoding="utf-8")
     smoke = text[text.index('log "Smoke test"'):text.index('rm -rf "$SMOKE_HOME"\n\nlog')]
     assert "PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring" in smoke
+
+
+# --- the Python base, after python-appimage has moved on -----------------------------
+
+
+def _fetch_any(tmp_path, *urls):
+    """build.sh's fetch_any, run with a curl that has no answer from python-appimage
+    (its rolling release moved on) and the base from anywhere else: what it fetched."""
+    import hashlib
+    import os
+
+    text = BUILD.read_text(encoding="utf-8")
+    start = text.index("fetch_any() {")
+    function = text[start:text.index("\n}\n", start) + 3]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    curl = bin_dir / "curl"
+    curl.write_text(
+        "#!/usr/bin/env bash\n"
+        'out=""; while [ $# -gt 1 ]; do [ "$1" = -o ] && out="$2"; shift; done\n'
+        'case "$1" in *niess*) exit 22;; *wrong*) printf other > "$out";; '
+        '*) printf base > "$out";; esac\n', encoding="utf-8")
+    curl.chmod(0o755)
+    target = tmp_path / "python.AppImage"
+    sum_ = hashlib.sha256(b"base").hexdigest()
+    done = subprocess.run(
+        ["bash", "-c", function + f'fetch_any "{target}" {sum_} ' + " ".join(urls)],
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True, text=True, timeout=30)
+    return done, target
+
+
+def test_the_python_base_has_a_second_address_on_this_projects_release():
+    text = BUILD.read_text(encoding="utf-8")
+    assert ('PYTHON_FALLBACK_URL="https://github.com/DigitalArchon/DAMediaBrowser/releases/'
+            'download/v$VERSION/$PYTHON_APPIMAGE"') in text
+    assert ('fetch_any "$CACHE/$PYTHON_APPIMAGE" "$PYTHON_SHA256" "$PYTHON_URL" '
+            '"$PYTHON_FALLBACK_URL"') in text
+
+
+def test_the_base_comes_from_the_second_address_when_the_first_is_gone(tmp_path):
+    done, target = _fetch_any(tmp_path, "https://github.com/niess/python-appimage/base",
+                              "https://github.com/DigitalArchon/DAMediaBrowser/base")
+    assert done.returncode == 0, done.stderr
+    assert target.read_bytes() == b"base"
+
+
+def test_a_base_with_another_sum_is_never_taken(tmp_path):
+    done, target = _fetch_any(tmp_path, "https://github.com/niess/python-appimage/base",
+                              "https://example.org/wrong")
+    assert done.returncode != 0 and not target.exists()
+    assert "pinned sum" in done.stderr

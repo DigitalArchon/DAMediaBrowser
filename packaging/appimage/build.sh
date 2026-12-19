@@ -50,6 +50,13 @@ OUTPUT="$DIST/DAMediaBrowser-$VERSION-x86_64.AppImage"
 PYTHON_APPIMAGE="python3.12.15-cp312-cp312-manylinux_2_28_x86_64.AppImage"
 PYTHON_URL="https://github.com/niess/python-appimage/releases/download/python3.12/$PYTHON_APPIMAGE"
 PYTHON_SHA256="929ce69b45955bfc74af81fd65a65c3ad240593c99b3574466a94ebf0f987ebf"
+# python-appimage's "python3.12" release is rolling: when CPython's next patch
+# release comes out its files are replaced, and this one's address answers 404
+# (3.12.14's went so). So the same file is attached to each of this app's
+# releases, and a build of that release's tag fetches it from there once
+# python-appimage has moved on - checked against the same sha256, so it can
+# only be the very file. The build says so at the end.
+PYTHON_FALLBACK_URL="https://github.com/DigitalArchon/DAMediaBrowser/releases/download/v$VERSION/$PYTHON_APPIMAGE"
 # A tagged release of each, never "continuous": that moves under a build.
 # appimagetool carries its own mksquashfs, so the host's doesn't matter.
 APPIMAGETOOL="appimagetool-1.9.1-x86_64.AppImage"
@@ -122,11 +129,35 @@ fetch() {  # fetch <url> <file> [sha256]
     fi
 }
 
+fetch_any() {  # fetch_any <file> <sha256> <url>...: from the first address that has it
+    local file="$1" sum="$2" url
+    shift 2
+    if [ -f "$file" ] && echo "$sum  $file" | sha256sum -c --quiet - 2>/dev/null; then
+        return 0
+    fi
+    rm -f "$file"
+    for url in "$@"; do
+        if curl --proto '=https' --tlsv1.2 -fL --retry 3 -o "$file.part" "$url"; then
+            mv "$file.part" "$file"
+            if echo "$sum  $file" | sha256sum -c --quiet - 2>/dev/null; then
+                return 0
+            fi
+            echo "the file from $url isn't the one pinned; trying the next address" >&2
+            rm -f "$file"
+        else
+            rm -f "$file.part"
+            echo "$url couldn't be fetched; trying the next address" >&2
+        fi
+    done
+    echo "no address gave $(basename "$file") with its pinned sum $sum" >&2
+    exit 1
+}
+
 mkdir -p "$BUILD" "$CACHE" "$DIST"
 rm -rf "$APPDIR"
 
 log "Python base"
-fetch "$PYTHON_URL" "$CACHE/$PYTHON_APPIMAGE" "$PYTHON_SHA256"
+fetch_any "$CACHE/$PYTHON_APPIMAGE" "$PYTHON_SHA256" "$PYTHON_URL" "$PYTHON_FALLBACK_URL"
 chmod +x "$CACHE/$PYTHON_APPIMAGE"
 # --appimage-extract needs no FUSE, so this works in containers too.
 (cd "$BUILD" && rm -rf squashfs-root && "$CACHE/$PYTHON_APPIMAGE" --appimage-extract >/dev/null)
@@ -493,3 +524,7 @@ touch -d "@$SOURCE_DATE_EPOCH" "$OUTPUT"
 echo
 echo "Built $OUTPUT ($(du -h "$OUTPUT" | cut -f1))"
 cat "$OUTPUT.sha256"
+echo
+echo "For the v$VERSION release, attach the Python base beside the AppImage:"
+echo "  $CACHE/$PYTHON_APPIMAGE"
+echo "so this tag still builds once python-appimage has moved on (PYTHON_FALLBACK_URL)."

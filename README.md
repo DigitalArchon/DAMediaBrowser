@@ -82,6 +82,15 @@ can be checked against your own build of its tag:
 bash packaging/appimage/verify-reproducible.sh v0.27.1   # builds it twice, compares
 ```
 
+That rests on every file the build downloads still being there, each checked
+against the sha256 it pins: the wheels on PyPI, Debian's libraries, tagged
+releases of the AppImage tools - and the Python it is built on, from
+python-appimage, whose builds are replaced when CPython's next patch release
+comes out. So each release has that Python attached beside the AppImage, and
+the build fetches it from there once python-appimage no longer has it. Tags up
+to v0.27.1 name python-appimage's address alone: they rebuild only while it
+still has their Python.
+
 It carries its own Python and Qt, and runs on Ubuntu 22.04 / Debian 12 /
 Fedora 35 / RHEL 9 and newer (glibc 2.34+). It does **not** carry ffmpeg, mpv
 or libbluray — those come from your distribution, for the reason in the
@@ -1174,7 +1183,8 @@ builds before: that nothing inside needs a newer glibc than the floor, and
 that Qt's xcb plugin can resolve every library it loads.
 
 The build is reproducible. Every download is pinned by sha256 - the Python
-base, the PySide6 and shiboken6 wheels (`requirements.txt`, installed with
+base (from python-appimage, or the release of the tag being built; see
+below), the PySide6 and shiboken6 wheels (`requirements.txt`, installed with
 `--require-hashes`), the setuptools that builds the app's package
 (`build-requirements.txt`), the Debian libraries, and tagged releases of
 appimagetool and the AppImage runtime. Every file's time is the last
@@ -1184,6 +1194,14 @@ ran in. A dirty working tree builds what's in it, stamped with the last
 commit's time - release from a clean checkout. To bump PySide6, change both
 wheels' versions and hashes in `requirements.txt` (PyPI lists the sha256 of
 each file).
+
+python-appimage's builds of Python are replaced when CPython moves on, and
+the pinned one's address then answers 404. So **every release has the Python
+base attached** beside the AppImage: the file the build names at its end
+(`build/appimage/cache/python3.12.…-manylinux_2_28_x86_64.AppImage`), put on
+the release's draft before it is published - a published release can't be
+added to. `build.sh` fetches it from `releases/download/v<version>/` when
+python-appimage no longer has it, checked against the same sha256.
 
 Privacy Mode's client comes from `packaging/private-mode.lock`, every wheel
 pinned by sha256 and installed for a fixed platform (manylinux_2_28,
