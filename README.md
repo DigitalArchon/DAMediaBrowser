@@ -825,8 +825,8 @@ On Nano-GPT there are two kinds, and the private model's name says which:
   cost, never the frames or the names. The enclave is attested again once
   its proof is five minutes old, time asleep included. The default,
   `private/kimi-k3-1-pro` (Kimi K3.1 Pro, post-trained from Kimi K3), can
-  see the frames and always reasons, and is the dearest of them in Nov
-  2026; `private/deepseek-v4-1-flash` is quicker and far cheaper. They cost
+  see the frames and always reasons, which makes it one of the dearest;
+  `private/deepseek-v4-1-flash` is quicker and far cheaper. They cost
   about 5% more than the same model as `TEE/`. They haven't been tried
   against this app's prompts as thoroughly as Claude Sonnet has.
 - **`TEE/` models are attested, not sealed.** Before the first request,
@@ -838,15 +838,15 @@ On Nano-GPT there are two kinds, and the private model's name says which:
   gateway's own report, whose quote binds every key the gateway signs
   replies and their receipts with. But Nano-GPT's gateway reads what is
   sent on the way. And what is attested is said, first of all:
-  - **RedPill's gateway**, for every `TEE/` model RedPill serves (all but
-    Chutes' own, in Nov 2026): it reads **TEE gateway attested**, in amber.
+  - **RedPill's gateway**, for every `TEE/` model RedPill serves: it reads
+    **TEE gateway attested**, in amber.
     The gateway passes each request on to the machine that runs the model,
     which the app doesn't attest: that it's a verified TEE is the gateway's
     word, in each reply's signed receipt. The GPUs NVIDIA vouched for aren't
     tied to the gateway's quote, so they may be another machine's (*GPUs not
     tied to the quote*). A model whose own evidence comes relayed for a
     nonce that isn't the app's, or times out, is attested through the
-    gateway alone, short of GPU evidence too; none was, on Nov 11 2026.
+    gateway alone, short of GPU evidence too.
   - **Chutes' instances**, for the models Chutes serves (`TEE/kimi-k3`):
     every instance that could answer, each with its own GPUs. They sign no
     replies. Those Chutes serves first are answered by RedPill's gateway now
@@ -889,8 +889,9 @@ back to the ordinary model. There is no web search: Nano-GPT would have to
 read the request to run one. **Strict** refuses an enclave that proved less
 than it could — an older release, Intel's or NVIDIA's services out of
 reach, RedPill's gateway, GPUs not tied to the quote — rather than using it
-in amber: as nano-gpt's models are in Nov 2026, that leaves the `private/`
-ones and the `TEE/` ones Chutes alone serves. After a `TEE/` reply its
+in amber. Which models that leaves depends on how nano-gpt serves them at
+the time: often only the `private/` ones and the `TEE/` ones Chutes alone
+serves. After a `TEE/` reply its
 attested keys were to sign that reads less than verified, it attests the
 model again before anything more is sent to it, as every run does after a
 reply whose check failed. **Check Attestation**
@@ -1155,12 +1156,12 @@ not bundled: they are the system's own.
 ## Development
 
 ```
-.venv/bin/python -m pytest      # 1,844 tests; Qt runs offscreen, no display needed
+.venv/bin/python -m pytest      # Qt runs offscreen, no display needed
 .venv/bin/ruff check .
 ```
 
-Fifteen of the Privacy Mode tests need Tinfoil's client, and skip without
-it: install it (`PYTHON=.venv/bin/python tools/install-private-mode.sh`) to
+The Privacy Mode tests that run Tinfoil's own client skip without it:
+install it (`PYTHON=.venv/bin/python tools/install-private-mode.sh`) to
 run them too. Its verifiers (`core/dcap.py`, `nras.py`, `ethsig.py`,
 `private_ai.py`'s TEE client, `sealed.py`) are kept line for line with DA
 Assistant's, which they were ported from, and are tested against a real
