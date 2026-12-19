@@ -464,7 +464,13 @@ def self_signed(name):
 
 class TlsServer:
     """A TLS server on this computer answering every request with a stream, and
-    recording every byte it is sent after the handshake."""
+    recording every byte it is sent after the handshake.
+
+    It reads each request whole, its body too, before it answers: a socket closed
+    with bytes of the request still unread sends a reset rather than a close, and
+    a reset that reaches the client before it has read the answer throws the
+    answer away ("Server disconnected without sending a response", about one run
+    in ten)."""
 
     def __init__(self):
         self.certificate, pem, key_pem = self_signed("localhost")
@@ -497,6 +503,15 @@ class TlsServer:
                         piece = conn.recv(65536)
                         if not piece:
                             break
+                        data += piece
+                    head, _, body = data.partition(b"\r\n\r\n")
+                    length = next((int(line.split(b":", 1)[1]) for line in head.split(b"\r\n")
+                                   if line.lower().startswith(b"content-length:")), 0)
+                    while len(body) < length:
+                        piece = conn.recv(65536)
+                        if not piece:
+                            break
+                        body += piece
                         data += piece
                     self.received += data
                     if data:
