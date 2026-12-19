@@ -1123,7 +1123,11 @@ seconds, the share is asked, and if it doesn't answer it is taken as gone
 and said so (a long film being read, however slowly, is never cut short).
 A rescan that fails that way looks at the library again, so it shows as
 not connected and the next rescan leaves it out. Quitting ends the app,
-and any program it started, even with work still under way.
+and any program it started, even with work still under way. The one thing
+it can't end is a wait in the kernel: a thread caught by a FUSE share that
+has hung (gvfs, kio-fuse) can't be stopped by anyone, so the process stays
+behind as a zombie - with no window, and not keeping the app from starting
+again - until the share answers or is unmounted.
 
 ## Credits
 
