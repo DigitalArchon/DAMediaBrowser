@@ -23,7 +23,7 @@ pyhpke==0.6.5
 # ECC Root CA - G3, whose eMudhra intermediates had recoverable keys (Oct 2026); the
 # floor keeps a relock from standing still on an older one. AppRun points the client
 # at the host's own CA store, and this is its fallback.
-certifi>=2026.10.19
+certifi>=2026.11.20
 # SOCKS proxies for httpx, which the sealed client sends through when the environment
 # sets one (netguard.env_proxy_for): without it, nothing is sent rather than sent direct.
 socksio
@@ -35,6 +35,11 @@ socksio
 # it stood still on 0.6.4 and 2.8.0 (Nov 2 2026).
 pyasn1>=0.6.5
 dnspython>=2.9.0
+# urllib3, under tinfoil's requests and sigstore's TUF update: 2.8.1 fixes proxy headers
+# sent on through a tunnel's redirect, repeated multi-member gzip, negative chunk sizes and
+# a Brotli loop (GHSA-rhw4-jf8v-p749, GHSA-8qhf-47q9-4g2j, GHSA-3964-798m-7ccq,
+# GHSA-c576-wqhc-7pm8; Dec 2026). certifi 2026.11.20 is the CA bundle of Dec 2026.
+urllib3>=2.8.1
 # cryptography, which the TEE checks (core/dcap.py, nras.py), tinfoil and sigstore verify
 # with: 50.0.2, what both locks ship (appimage/requirements.txt too), as a floor the
 # author's other apps share, so that a relock can't stand still on an older one (Nov 14
