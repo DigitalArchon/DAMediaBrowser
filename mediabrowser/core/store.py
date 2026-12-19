@@ -277,7 +277,14 @@ def migrate_legacy_library() -> None:
         return
     kept = _backup({"path": legacy}, "upgraded", name=target.stem)
     config.own(legacy).unlink()
-    restore_backup(kept)
+    try:
+        restore_backup(kept)
+    except (OSError, ValueError) as error:
+        # Never a start that fails for it: the file is safe among the backups.
+        _tell(f"An older library file ({legacy.name}) was found beside the record of "
+              f"{root}, and kept as a backup, but couldn't be restored into it "
+              f"({error}). File → Restore Library… lists it.")
+        return
     _tell(
         f"An older library file ({legacy.name}, from before each library had a file of "
         f"its own) was found beside the record of {root}. The videos only it had are in "

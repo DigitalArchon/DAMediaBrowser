@@ -352,3 +352,20 @@ class TestMergeChapters:
     def test_an_embedded_title_is_recorded_as_embedded(self):
         merged = library._merge_chapters([{"title": "Has One", "start": 0, "end": 10}], None)
         assert merged[0]["source"] == "embedded"
+
+
+def test_an_older_file_that_cant_be_restored_is_kept_and_the_start_goes_on(tmp_path,
+                                                                           monkeypatch):
+    root = str((tmp_path / "Glass Harbor").resolve())
+    store.save_library(store.default_library(root))
+    older = store.default_library(root)
+    older["videos"]["only"] = {"path": f"{root}/a.mkv", "display_name": "a", "chapters": []}
+    config.LEGACY_LIBRARY_FILE.write_text(json.dumps(older), encoding="utf-8")
+
+    def refused(path):
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(store, "restore_backup", refused)
+    store.migrate_legacy_library()
+    assert [b["reason"] for b in store.list_backups()] == [store.BACKUP_REASONS["upgraded"]]
+    assert "Restore Library" in " ".join(store.take_notices())
