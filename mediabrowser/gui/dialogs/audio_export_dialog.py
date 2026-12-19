@@ -57,12 +57,14 @@ NOTE = (
 
 def default_folder() -> Path:
     """The folder songs went to last - not looked at here, as it may be on a
-    share that has gone: an export there says so when it can't write."""
+    share that has gone: an export there says so when it can't write. Else
+    the Music folder, if it's there: asked of a share for a moment only
+    (disk.START_SECONDS), as Music can be on one too."""
     saved = store.load_app_settings().get(FOLDER_SETTING)
     if saved:
         return Path(saved)
     music = QStandardPaths.writableLocation(QStandardPaths.MusicLocation)
-    if music and Path(music).is_dir():
+    if music and disk.is_folder(music, timeout=disk.START_SECONDS):
         return Path(music)
     return Path.home()
 

@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -288,3 +289,25 @@ def test_asking_ffmpeg_what_it_can_write_doesnt_hold_the_dialog(app, tmp_path, m
         assert not dialog._running
     finally:
         release.set()
+
+
+def test_a_music_folder_on_a_share_that_doesnt_answer_isnt_waited_for(tmp_path, monkeypatch):
+    from mediabrowser.core import disk
+    from mediabrowser.gui.dialogs import audio_export_dialog
+
+    music = tmp_path / "Music"
+    music.mkdir()
+
+    class Paths:
+        MusicLocation = 0
+
+        @staticmethod
+        def writableLocation(_where):
+            return str(music)
+
+    asked = []
+    monkeypatch.setattr(audio_export_dialog, "QStandardPaths", Paths)
+    monkeypatch.setattr(disk, "remote", lambda path, mountinfo=None: str(path) == str(music))
+    monkeypatch.setattr(disk, "ask", lambda path, timeout: asked.append(timeout))  # no answer
+    assert audio_export_dialog.default_folder() == Path.home()
+    assert asked and asked[0] <= disk.START_SECONDS
