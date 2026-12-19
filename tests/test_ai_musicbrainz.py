@@ -17,9 +17,9 @@ def settings(monkeypatch):
 
 
 def video():
-    return {"type": "file", "path": "/lib/Perfume/Budokan/Concert.mkv",
+    return {"type": "file", "path": "/lib/Marigold/Starhall/Concert.mkv",
             "display_name": "Concert", "duration": 1212.0,
-            "chapters": [{"title": "Polyrhythm", "source": "embedded"},
+            "chapters": [{"title": "Clockwork Waltz", "source": "embedded"},
                          {"title": None, "source": "auto-numbered"}]}
 
 
@@ -37,28 +37,29 @@ class Chat:
 
 def candidate(rid, title, recognised=False):
     return ai_musicbrainz.Candidate(
-        {"id": rid, "title": title, "artist": "Perfume", "date": "2008-11-06"},
-        [{"title": "Polyrhythm", "length": 600.0}, {"title": "Chocolate Disco", "length": 612.0}],
+        {"id": rid, "title": title, "artist": "Marigold", "date": "2008-11-06"},
+        [{"title": "Clockwork Waltz", "length": 600.0},
+         {"title": "Marmalade Disco", "length": 612.0}],
         "Disc 2 of 3", recognised,
     )
 
 
 class TestBetterQueries:
     def test_it_searches_the_web_and_skips_what_was_tried(self, settings):
-        chat = Chat({"what": "Perfume at Budokan, 2008",
-                     "queries": ["Perfume Budokan", "  ", 'release:"BUDOUKANん"', "x", "y"]})
+        chat = Chat({"what": "Marigold at Starhall, 2008",
+                     "queries": ["Marigold Starhall", "  ", 'release:"STARHAALん"', "x", "y"]})
         what, queries = ai_musicbrainz.better_queries(
-            video(), "Perfume / Budokan", ["perfume budokan"],
-            [{"id": "r", "title": "GAME", "artist": "Perfume", "track_count": 12}],
+            video(), "Marigold / Starhall", ["marigold starhall"],
+            [{"id": "r", "title": "GAME", "artist": "Marigold", "track_count": 12}],
             settings, chat=chat,
         )
-        assert what == "Perfume at Budokan, 2008"
-        assert queries == ['release:"BUDOUKANん"', "x"], "the tried one out; at most two"
+        assert what == "Marigold at Starhall, 2008"
+        assert queries == ['release:"STARHAALん"', "x"], "the tried one out; at most two"
         assert chat.asked[0][1]["online"] is True
         prompt = chat.prompt()
-        assert "Searched MusicBrainz for: perfume budokan" in prompt
-        assert "“GAME” by Perfume, 12 tracks" in prompt
-        assert "some named: Polyrhythm" in prompt
+        assert "Searched MusicBrainz for: marigold starhall" in prompt
+        assert "“GAME” by Marigold, 12 tracks" in prompt
+        assert "some named: Clockwork Waltz" in prompt
 
     def test_a_reply_without_queries_is_none(self, settings):
         assert ai_musicbrainz.better_queries(video(), "", ["q"], [], settings,
@@ -67,17 +68,17 @@ class TestBetterQueries:
 
 class TestChooseRelease:
     def test_its_choice_is_a_release_id(self, settings):
-        chat = Chat({"n": 2, "confidence": "medium", "reason": "the Budokan one"})
+        chat = Chat({"n": 2, "confidence": "medium", "reason": "the Starhall one"})
         choice = ai_musicbrainz.choose_release(
-            video(), "Perfume / Budokan",
-            [candidate("a", "GAME"), candidate("b", "BUDOUKANん", recognised=True)],
+            video(), "Marigold / Starhall",
+            [candidate("a", "GAME"), candidate("b", "STARHAALん", recognised=True)],
             settings, chat=chat,
         )
-        assert choice == ai_musicbrainz.Choice("b", "medium", "the Budokan one")
+        assert choice == ai_musicbrainz.Choice("b", "medium", "the Starhall one")
         prompt = chat.prompt()
-        assert "2. “BUDOUKANん” by Perfume (2008)" in prompt
+        assert "2. “STARHAALん” by Marigold (2008)" in prompt
         assert "Disc 2 of 3: 2 tracks" in prompt
-        assert "Tracks: Polyrhythm; Chocolate Disco" in prompt
+        assert "Tracks: Clockwork Waltz; Marmalade Disco" in prompt
         assert prompt.count("artist and title are both in") == 1
 
     @pytest.mark.parametrize("n", [None, 0, 3, "two", True])

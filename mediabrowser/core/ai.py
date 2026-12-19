@@ -1801,7 +1801,7 @@ def reply_text(reply) -> str:
 def chat_json(messages, settings: dict, *, cancel=None, **kwargs) -> dict:
     """chat(), parsed as a JSON object - asking once more, with what was
     wrong, if it isn't one. Claude has no JSON mode of its own, and a song
-    title with a quote in it ("Road of Resistance" in quotes, say) now and
+    title with a quote in it ("Path of Embers" in quotes, say) now and
     then comes back unescaped. Never once `cancel` is set: an answer that came
     after Stop isn't used, not even to ask again (Stopped)."""
     text = chat(messages, settings, cancel=cancel, **kwargs)

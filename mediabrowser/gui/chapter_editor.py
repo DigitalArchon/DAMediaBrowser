@@ -375,7 +375,7 @@ class ChapterEditor(QWidget):
         names_hint.setObjectName("hintLabel")
         names_hint.setWordWrap(True)
         self.names = QPlainTextEdit()
-        self.names.setPlaceholderText("Opening\nMegitsune\nGimme Chocolate!!\n…")
+        self.names.setPlaceholderText("Opening\nKagenami\nPass Me Honey!!\n…")
         self.names.setMaximumHeight(130)
         self._names_timer = QTimer(self)
         self._names_timer.setSingleShot(True)

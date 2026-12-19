@@ -107,15 +107,15 @@ class TestMarking:
 class TestNamesInOrder:
     def test_each_new_mark_takes_the_next_unused_name(self):
         sheet = marking.MarkSheet(900.0)
-        sheet.set_names("Opening\n\nMegitsune\n  Karate  \n")
-        assert sheet.names() == ["Opening", "Megitsune", "Karate"]
+        sheet.set_names("Opening\n\nKagenami\n  Mizukumo  \n")
+        assert sheet.names() == ["Opening", "Kagenami", "Mizukumo"]
         assert sheet.next_name() == "Opening"
         sheet.rename(0, "Opening")
-        assert sheet.next_name() == "Megitsune"
+        assert sheet.next_name() == "Kagenami"
         sheet.mark(200.0)
         sheet.mark(400.0)
         sheet.mark(600.0)
-        assert [m.title for m in sheet.marks()] == ["Opening", "Megitsune", "Karate", None]
+        assert [m.title for m in sheet.marks()] == ["Opening", "Kagenami", "Mizukumo", None]
         assert sheet.unused_names() == [] and sheet.next_name() is None
 
     def test_a_typed_name_beats_the_list(self):

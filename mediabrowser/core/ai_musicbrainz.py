@@ -110,7 +110,7 @@ QUERIES_PROMPT = (
     "Japanese artist is often in Japanese script, and the release's own title, not "
     "a tour's or a file's.\n"
     "- MusicBrainz's search syntax works and is the most precise: "
-    "release:\"Live at Wembley\" AND artist:\"BABYMETAL\".\n"
+    "release:\"Live at Ashgrove\" AND artist:\"VELVETINE\".\n"
     "- Don't repeat a search that was already made.\n"
     "Reply with exactly: "
     '{{"what": "one line: what the video is", "queries": ["...", "..."]}}'

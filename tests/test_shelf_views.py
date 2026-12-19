@@ -67,9 +67,9 @@ def window(app, data_dir, tmp_path, monkeypatch):
     w = MainWindow()
     w.data = store.default_library(str(media))
     w.data["videos"] = {
-        "a": _video(media, "Live At Budokan", "Megitsune", "Karate"),
+        "a": _video(media, "Live At Starhall", "Kagenami", "Mizukumo"),
         "b": _video(
-            media, "A Very Long Concert Title That Would Otherwise Be Cut Off", "Karate"
+            media, "A Very Long Concert Title That Would Otherwise Be Cut Off", "Mizukumo"
         ),
     }
     yield w
@@ -126,23 +126,23 @@ class TestSearch:
     def test_searching_switches_to_the_list(self, window):
         from mediabrowser.gui.main_window import SHELF_LIST
 
-        window.search.setText("karate")
+        window.search.setText("mizukumo")
         window.refresh_library()
         assert window.shelf.currentIndex() == SHELF_LIST
 
     def test_it_shows_the_matching_chapters_under_their_video(self, window):
-        window.search.setText("megitsune")
+        window.search.setText("kagenami")
         window.refresh_library()
 
         assert window.list.topLevelItemCount() == 1
         video_row = window.list.topLevelItem(0)
-        assert video_row.text(0) == "Live At Budokan"
+        assert video_row.text(0) == "Live At Starhall"
         assert video_row.childCount() == 1
-        assert video_row.child(0).text(0) == "Megitsune"
+        assert video_row.child(0).text(0) == "Kagenami"
         assert video_row.isExpanded(), "matches must be visible without expanding anything"
 
     def test_a_chapter_in_two_videos_is_listed_under_both(self, window):
-        window.search.setText("karate")
+        window.search.setText("mizukumo")
         window.refresh_library()
         assert window.list.topLevelItemCount() == 2
         assert all(
@@ -160,7 +160,7 @@ class TestSearch:
     def test_clearing_a_search_restores_the_previous_view(self, window):
         from mediabrowser.gui.main_window import SHELF_GRID
 
-        window.search.setText("karate")
+        window.search.setText("mizukumo")
         window.refresh_library()
         window.search.setText("")
         window.refresh_library()
@@ -170,7 +170,7 @@ class TestSearch:
         from mediabrowser.gui.main_window import SHELF_LIST
 
         window.set_view(SHELF_LIST)
-        window.search.setText("karate")
+        window.search.setText("mizukumo")
         window.refresh_library()
         window.search.setText("")
         window.refresh_library()
@@ -182,7 +182,7 @@ class TestPlayingFromSearch:
         played = []
         monkeypatch.setattr(window, "play_chapter", lambda *a, **k: played.append(a))
 
-        window.search.setText("megitsune")
+        window.search.setText("kagenami")
         window.refresh_library()
         window.list._on_activated(window.list.topLevelItem(0).child(0))
 
@@ -191,23 +191,23 @@ class TestPlayingFromSearch:
     def test_it_queues_the_rest_of_that_video_behind_it(self, window, monkeypatch):
         monkeypatch.setattr(window, "play_chapter", lambda *a, **k: None)
 
-        window.search.setText("karate")
+        window.search.setText("mizukumo")
         window.refresh_library()
-        # Karate is the second chapter of Live At Budokan.
+        # Mizukumo is the second chapter of Live At Starhall.
         row = next(
             window.list.topLevelItem(i)
             for i in range(window.list.topLevelItemCount())
-            if window.list.topLevelItem(i).text(0) == "Live At Budokan"
+            if window.list.topLevelItem(i).text(0) == "Live At Starhall"
         )
         window.list._on_activated(row.child(0))
 
         assert len(window.queue) == 2, "the whole video should be queued, not just the match"
-        assert window.queue.current().title == "Karate"
+        assert window.queue.current().title == "Mizukumo"
 
     def test_activating_a_video_row_opens_it_instead(self, window):
         from mediabrowser.gui.main_window import PAGE_DETAIL
 
-        window.search.setText("megitsune")
+        window.search.setText("kagenami")
         window.refresh_library()
         window.list._on_activated(window.list.topLevelItem(0))
 
@@ -229,7 +229,7 @@ class TestRememberedView:
             reopened.close()
 
     def test_a_search_does_not_change_the_saved_view(self, window):
-        window.search.setText("karate")
+        window.search.setText("mizukumo")
         window.refresh_library()
         assert "shelf_view" not in store.load_app_settings()
 
@@ -249,12 +249,12 @@ class TestPlayingFromTheMenu:
     def test_a_found_chapter_plays_as_video_without_opening(self, window, played):
         from mediabrowser.gui.main_window import PAGE_DETAIL
 
-        window.search.setText("karate")
+        window.search.setText("mizukumo")
         window.refresh_library()
         row = next(
             window.list.topLevelItem(i)
             for i in range(window.list.topLevelItemCount())
-            if window.list.topLevelItem(i).text(0) == "Live At Budokan"
+            if window.list.topLevelItem(i).text(0) == "Live At Starhall"
         )
         _trigger(window.list.context_menu_for(row.child(0)), "Play Video")
 
@@ -266,7 +266,7 @@ class TestPlayingFromTheMenu:
         row = next(
             window.list.topLevelItem(i)
             for i in range(window.list.topLevelItemCount())
-            if window.list.topLevelItem(i).text(0) == "Live At Budokan"
+            if window.list.topLevelItem(i).text(0) == "Live At Starhall"
         )
         _trigger(window.list.context_menu_for(row), "Play Audio")
         assert played == [("a", 0, True)]
@@ -276,7 +276,7 @@ class TestPlayingFromTheMenu:
         item = next(
             window.grid.item(i)
             for i in range(window.grid.count())
-            if window.grid.item(i).text() == "Live At Budokan"
+            if window.grid.item(i).text() == "Live At Starhall"
         )
         _trigger(window.grid.context_menu_for(item), "Play Video")
         assert played == [("a", 0, False)]
@@ -292,6 +292,7 @@ class TestPlayingFromTheMenu:
 def test_a_name_joined_by_underscores_wraps_rather_than_being_cut_off():
     from mediabrowser.gui import grid_view
 
-    label = grid_view._label_for({"display_name": "BABYMETAL_LEGEND_MM_20NIGHT - Title 2"}, False)
-    assert label.replace(grid_view._WRAP_HERE, "") == "BABYMETAL_LEGEND_MM_20NIGHT - Title 2"
+    label = grid_view._label_for({"display_name": "VELVETINE_CHRONICLE_NN_20NIGHT - Title 2"},
+                                 False)
+    assert label.replace(grid_view._WRAP_HERE, "") == "VELVETINE_CHRONICLE_NN_20NIGHT - Title 2"
     assert label.count(grid_view._WRAP_HERE) == 3

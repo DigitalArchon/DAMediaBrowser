@@ -34,7 +34,7 @@ def shown_as(tip: str) -> str:
 @pytest.fixture
 def playing(window, tmp_path):
     window.data = store.default_library(str(tmp_path / "media"))
-    window.data["videos"] = {"a": _video(tmp_path, "Budokan"), "b": _video(tmp_path, "Wembley")}
+    window.data["videos"] = {"a": _video(tmp_path, "Starhall"), "b": _video(tmp_path, "Ashgrove")}
     window.refresh_library()
     return window, window.player
 
@@ -56,14 +56,14 @@ class TestOneMpv:
         window.play_from("a", 1, audio_only=True)
         assert [c for c in mpv.calls if c[0] == "start"] == [("start", None)]
         assert loads(mpv) == [("a", (1, 2), False)], "chapters 2 and 3: one piece"
-        assert window.now_playing_bar.title.text() == "Budokan 2"
+        assert window.now_playing_bar.title.text() == "Starhall 2"
 
     def test_the_window_follows_it_from_chapter_to_chapter(self, playing):
         window, mpv = playing
         window.play_from("a", 0, audio_only=True)
         mpv.state["position"] = 150.0
         window._tick()
-        assert window.now_playing_bar.title.text() == "Budokan 2"
+        assert window.now_playing_bar.title.text() == "Starhall 2"
         assert window.queue.current_index() == 1
         assert window.now_playing_bar.slider.value() == 50, "audio: the bar spans the chapter"
 
@@ -74,7 +74,7 @@ class TestOneMpv:
         assert loads(mpv)[-1] == ("b", (3,), True)
         mpv.state["playing_id"] = mpv.next_id  # mpv went on to it
         window._tick()
-        assert window.now_playing_bar.title.text() == "Wembley 1"
+        assert window.now_playing_bar.title.text() == "Ashgrove 1"
 
     def test_closing_mpvs_window_stops_and_playing_out_finishes(self, playing):
         window, mpv = playing
@@ -220,7 +220,7 @@ class TestTheQueue:
         panel._read_order()
         assert seen == [[0, 3, 1, 2]]
         assert window.queue.entries()[1].video_id == "b"
-        assert loads(mpv)[-1] == ("b", (1,), True), "Wembley is next now"
+        assert loads(mpv)[-1] == ("b", (1,), True), "Ashgrove is next now"
 
 
 class TestPlaylists:
@@ -318,10 +318,10 @@ class TestSeekBar:
     def test_a_seek_back_from_where_video_began_names_that_chapter(self, playing):
         window, mpv = playing
         window.play_from("a", 2, audio_only=False)
-        assert window.now_playing_bar.title.text() == "Budokan 3"
+        assert window.now_playing_bar.title.text() == "Starhall 3"
         mpv.state["position"] = 120.0
         window._tick()
-        assert window.now_playing_bar.title.text() == "Budokan 2"
+        assert window.now_playing_bar.title.text() == "Starhall 2"
         assert window.queue.current_index() == 1
 
     def test_a_seek_to_a_chapter_the_queue_hasnt_got_still_names_it(self, playing):
@@ -330,8 +330,8 @@ class TestSeekBar:
         window.play_queue_entry(0)
         mpv.state["position"] = 40.0
         window._tick()
-        assert window.now_playing_bar.title.text() == "Budokan 1"
-        assert window.video_page.title.text().startswith("Budokan 1")
+        assert window.now_playing_bar.title.text() == "Starhall 1"
+        assert window.video_page.title.text().startswith("Starhall 1")
 
     def test_playing_video_it_marks_where_each_chapter_starts(self, app, playing):
         from PySide6.QtCore import QEvent, QPointF, Qt
@@ -358,7 +358,7 @@ class TestSeekBar:
                 Qt.NoButton, Qt.NoButton, Qt.NoModifier))
 
         hover(x)
-        assert QToolTip.isVisible() and shown_as(QToolTip.text()) == "Chapter 3 · Budokan 3"
+        assert QToolTip.isVisible() and shown_as(QToolTip.text()) == "Chapter 3 · Starhall 3"
         hover(x - 40)
         QTest.qWait(500)  # Qt takes its tooltips down after a moment
         assert not QToolTip.isVisible()
@@ -446,7 +446,7 @@ class TestAskingMpvOffTheGuiThread:
         window.play_from("a", 0, audio_only=True)
         mpv.state["position"] = 150.0
         window._mpv_answered(window._ask_mpv())
-        assert window.now_playing_bar.title.text() == "Budokan 2"
+        assert window.now_playing_bar.title.text() == "Starhall 2"
 
     def test_the_window_keeps_going_while_mpv_is_stuck(self, app, playing, monkeypatch):
         import time
@@ -550,14 +550,14 @@ class TestMpvKeysInTheApp:
         window._last_position = 75.0
         self._press(window, Qt.Key_S, "s")
         [shot] = [c[1] for c in mpv.calls if c[0] == "screenshot"]
-        assert shot == tmp_path / "shots" / "Wembley 1-15.png"
+        assert shot == tmp_path / "shots" / "Ashgrove 1-15.png"
         assert str(shot) in window.status_label.text()
 
     def test_a_screenshot_never_overwrites_one(self, tmp_path):
         from mediabrowser.gui.main_window import _unused_path
 
-        (tmp_path / "AC-DC 0-05.png").write_bytes(b"")
-        assert _unused_path(tmp_path, "AC/DC", 5.0) == tmp_path / "AC-DC 0-05 (2).png"
+        (tmp_path / "AB-CD 0-05.png").write_bytes(b"")
+        assert _unused_path(tmp_path, "AB/CD", 5.0) == tmp_path / "AB-CD 0-05 (2).png"
 
     def test_v_j_and_hash_step_subtitles_and_audio(self, playing, embeddable):
         from PySide6.QtCore import Qt

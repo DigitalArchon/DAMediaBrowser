@@ -99,7 +99,7 @@ def test_saved_and_saved_again_over_its_own(tmp_path):
 
 
 def test_safe_file_names():
-    assert chapter_export.safe_file_name('AC/DC: "Live"?') == "AC_DC_ _Live__"
+    assert chapter_export.safe_file_name('AB/CD: "Live"?') == "AB_CD_ _Live__"
     assert chapter_export.safe_file_name(" ... ") == "untitled"
     assert chapter_export.safe_file_name("Song 7.") == "Song 7"
     assert len(chapter_export.safe_file_name("é" * 300).encode()) <= 180

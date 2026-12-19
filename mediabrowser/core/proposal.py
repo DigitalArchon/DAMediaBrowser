@@ -23,7 +23,7 @@ POSITION_MARKER = "*"
 NO_MATCH = "(no match)"
 
 # What a chapter before a song, but belonging to it, is named: the story
-# video before Akatsuki, the flag entrance before Road of Resistance. The
+# video before Aokaze, the flag entrance before Path of Embers. The
 # song's own name goes where the band starts.
 INTRO_TITLE = "Intro to {title}"
 

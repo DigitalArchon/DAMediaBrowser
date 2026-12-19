@@ -22,14 +22,14 @@ def chapters(*spans, titles=None):
 
 class TestSplit:
     def test_it_splits_the_chapter_the_position_is_in(self):
-        before = chapters((0, 100), (100, 300), titles=["Intro", "Megitsune"])
+        before = chapters((0, 100), (100, 300), titles=["Intro", "Kagenami"])
         after, _ = chapter_edit.split(before, 150)
         assert [(c["start"], c["end"]) for c in after] == [(0, 100), (100, 150), (150, 300)]
 
     def test_the_first_half_keeps_the_name(self):
-        before = chapters((0, 300), titles=["Megitsune"])
+        before = chapters((0, 300), titles=["Kagenami"])
         after, _ = chapter_edit.split(before, 120)
-        assert after[0]["title"] == "Megitsune"
+        assert after[0]["title"] == "Kagenami"
         assert after[1]["title"] is None
         assert after[1]["source"] == "auto-numbered"
 

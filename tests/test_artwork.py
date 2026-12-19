@@ -38,7 +38,7 @@ def centre_colour(path) -> tuple:
     return tuple(out[:3])
 
 
-def disc(tmp_path, name="Omega Alive"):
+def disc(tmp_path, name="Delta Awake"):
     folder = tmp_path / name
     (folder / "BDMV" / "STREAM").mkdir(parents=True)
     return folder, {"type": "bluray", "path": str(folder), "title_idx": 0,

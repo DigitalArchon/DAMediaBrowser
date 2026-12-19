@@ -14,13 +14,13 @@ PySide6 = pytest.importorskip("PySide6")
 
 
 def file_video(tmp_path, duration, starts=(0.0,), origin=None, kind="file"):
-    folder = tmp_path / "media" / "BABYMETAL" / "10-BABYMETAL-BUDOKAN_THE-ONE-EDITION"
+    folder = tmp_path / "media" / "VELVETINE" / "10-VELVETINE-STARHALL_THE-ANCHOR-EDITION"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "1. Doomsday I, II.mkv"
+    path = folder / "1. Moonfall I, II.mkv"
     path.write_bytes(b"")
     ends = list(starts[1:]) + [duration]
     video = {
-        "type": kind, "path": str(path), "display_name": "1. Doomsday I, II",
+        "type": kind, "path": str(path), "display_name": "1. Moonfall I, II",
         "duration": duration,
         "chapters": [
             {"index": i, "title": None, "start": s, "end": e, "source": "auto-numbered"}
@@ -81,14 +81,14 @@ class TestMusicBrainzWaitsToBeAsked:
         dialog = dialog_for(window, file_video(tmp_path, 1212.0), str(tmp_path / "media"))
         pump(app, lambda: False, timeout=0.2)
         assert no_searching == []
-        assert dialog.query.text() == "10 BABYMETAL BUDOKAN THE ONE EDITION Doomsday I, II"
+        assert dialog.query.text() == "10 VELVETINE STARHALL THE ANCHOR EDITION Moonfall I, II"
 
     def test_search_sends_what_was_typed(self, app, window, tmp_path, measured, no_searching):
         dialog = dialog_for(window, file_video(tmp_path, 1212.0))
-        dialog.query.setText("10 BABYMETAL BUDOKAN")
+        dialog.query.setText("10 VELVETINE STARHALL")
         dialog.search_button.click()
         thread = dialog._jobs[-1][0]
-        assert pump(app, lambda: no_searching == ["10 BABYMETAL BUDOKAN"])
+        assert pump(app, lambda: no_searching == ["10 VELVETINE STARHALL"])
         assert pump(app, lambda: _finished(thread))
 
 
@@ -124,11 +124,11 @@ class TestChoosingTheMethod:
     ):
         levels, starts, _ = measured
         dialog = dialog_for(window, file_video(tmp_path, levels.duration))
-        paste(dialog, "Megitsune 5:06\nKarate 5:12\nStarlight 5:12\nThe One 5:00")
+        paste(dialog, "Kagenami 5:06\nMizukumo 5:12\nMoonrise 5:12\nThe Anchor 5:00")
         assert dialog._method == methods.LENGTHS
         kind, (chapters, origin) = dialog.result()
         assert origin == library.ORIGIN_TRACKLIST
-        assert [c["title"] for c in chapters] == ["Megitsune", "Karate", "Starlight", "The One"]
+        assert [c["title"] for c in chapters] == ["Kagenami", "Mizukumo", "Moonrise", "The Anchor"]
         assert [c["start"] for c in chapters] == [0.0, 306.0, 618.0, 930.0]
 
     def test_pasted_titles_tell_detection_how_many_and_what(
@@ -136,11 +136,11 @@ class TestChoosingTheMethod:
     ):
         levels, _, _ = measured
         dialog = dialog_for(window, file_video(tmp_path, levels.duration))
-        paste(dialog, "Megitsune\nKarate\nStarlight")
+        paste(dialog, "Kagenami\nMizukumo\nMoonrise")
         assert dialog._method == methods.DETECT
         assert dialog.count.value() == 3 and not dialog.count.isEnabled()
         kind, (chapters, _origin) = dialog.result()
-        assert [c["title"] for c in chapters] == ["Megitsune", "Karate", "Starlight"]
+        assert [c["title"] for c in chapters] == ["Kagenami", "Mizukumo", "Moonrise"]
 
     def test_a_discs_own_chapters_are_named(self, window, tmp_path, measured, no_searching):
         video = file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0))
@@ -152,9 +152,9 @@ class TestChoosingTheMethod:
     def test_a_method_picked_by_hand_is_kept(self, window, tmp_path, measured, no_searching):
         levels, _, _ = measured
         dialog = dialog_for(window, file_video(tmp_path, levels.duration))
-        paste(dialog, "Megitsune 5:06\nKarate 5:12\nStarlight 5:12\nThe One 5:00")
+        paste(dialog, "Kagenami 5:06\nMizukumo 5:12\nMoonrise 5:12\nThe Anchor 5:00")
         dialog.method_radios[methods.DETECT].click()
-        paste(dialog, "Megitsune 5:06\nKarate 5:12\nStarlight 5:12\nThe One 5:01")
+        paste(dialog, "Kagenami 5:06\nMizukumo 5:12\nMoonrise 5:12\nThe Anchor 5:01")
         assert dialog._method == methods.DETECT
 
     def test_a_blu_ray_title_is_never_measured(self, window, tmp_path, measured, no_searching):
@@ -171,20 +171,20 @@ class TestTheBoxSet:
 
     MEDIA = [
         {"title": "Night one", "format": "CD", "tracks": [
-            {"title": "Intro", "length": 600.0}, {"title": "Distortion", "length": 254.0},
-            {"title": "Gimme Chocolate!!", "length": 256.0}]},
+            {"title": "Intro", "length": 600.0}, {"title": "Fracture", "length": 254.0},
+            {"title": "Pass Me Honey!!", "length": 256.0}]},
         {"title": "Night one", "format": "Blu-ray", "tracks": [
             {"title": "Intro", "length": None}]},
         {"title": "Night two", "format": "CD", "tracks": [
-            {"title": "Intro", "length": 690.0}, {"title": "Gimme Chocolate!!", "length": 255.0},
-            {"title": "Syncopation", "length": 320.0}]},
+            {"title": "Intro", "length": 690.0}, {"title": "Pass Me Honey!!", "length": 255.0},
+            {"title": "Offbeat", "length": 320.0}]},
     ]
 
     def test_only_this_shows_discs_are_ticked(self, window, tmp_path, measured, no_searching):
         dialog = dialog_for(window, file_video(tmp_path, 1265.0, starts=(0.0, 690.0, 945.0)))
         dialog.show_media(self.MEDIA)
         assert not dialog.media_list.isHidden()
-        night_two = ["Intro", "Gimme Chocolate!!", "Syncopation"]
+        night_two = ["Intro", "Pass Me Honey!!", "Offbeat"]
         assert [t["title"] for t in dialog.tracks()] == night_two
         assert dialog._method == methods.NAME
         assert [t for _, t in dialog.result()[1]] == night_two
@@ -215,7 +215,7 @@ class TestTheBoxSet:
         window.apply_chapters_result(dialog)
         assert video["musicbrainz_release_id"] == "mbid-box-set"
         assert [c["title"] for c in video["chapters"]] == [
-            "Intro", "Gimme Chocolate!!", "Syncopation"
+            "Intro", "Pass Me Honey!!", "Offbeat"
         ]
         assert all(c["source"] == "musicbrainz" for c in video["chapters"])
 
@@ -266,7 +266,7 @@ class TestWhatTheVideoHas:
         chaptered = file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0))
         assert "already has 3 chapters, none of them named" in situation_text(chaptered, True)
         assert "nothing is moved" in situation_text(chaptered, True)
-        chaptered["chapters"][0].update(title="Megitsune", source="manual")
+        chaptered["chapters"][0].update(title="Kagenami", source="manual")
         assert "1 of them named" in situation_text(chaptered, True)
         one_piece = file_video(tmp_path, 3600.0)
         assert "in one piece" in situation_text(one_piece, True)

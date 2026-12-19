@@ -250,13 +250,13 @@ class TestIntros:
         assert chaptergen.find_intro(levels, 205.0, 510.0) is None
 
     def test_an_entrance_before_a_pause_is_an_intro(self):
-        # Road of Resistance: music for the flag entrance, a pause, the song.
+        # Path of Embers: music for the flag entrance, a pause, the song.
         levels = _show((200, *SONG), (10, *QUIET), (60, *SONG), (15, *QUIET), (300, *SONG))
         song = chaptergen.find_intro(levels, 205.0, 585.0)
         assert song is not None and abs(song - 285.0) <= 1.5
 
     def test_an_intermission_ends_at_the_dip_before_the_song(self):
-        # THE ONE: quiet, a minute of intermission well below the song, a
+        # THE ANCHOR: quiet, a minute of intermission well below the song, a
         # short dip, then the song.
         levels = _show(
             (200, *SONG), (70, *QUIET), (50, -18.0, -25.0), (3, -30.0, -35.0), (300, *SONG)
@@ -265,7 +265,7 @@ class TestIntros:
         assert song is not None and abs(song - 323.0) <= 2.0
 
     def test_a_dip_after_the_song_is_under_way_is_not_its_start(self):
-        # Onedari: the song starts, then drops out briefly for a break.
+        # Kumokiri: the song starts, then drops out briefly for a break.
         levels = _show(
             (200, *SONG), (70, *QUIET), (30, -13.0, -14.0), (3, -30.0, -35.0), (300, *SONG)
         )
@@ -275,11 +275,11 @@ class TestIntros:
     def test_split_intros_names_the_intro_and_marks_the_songs_start(self):
         levels = _show((200, *SONG), (10, *QUIET), (60, *SONG), (15, *QUIET), (300, *SONG))
         chapters = chaptergen.chapters_from_starts(
-            [0.0, 205.0], 585.0, ["Megitsune", "Road Of Resistance"], source="musicbrainz"
+            [0.0, 205.0], 585.0, ["Kagenami", "Path Of Embers"], source="musicbrainz"
         )
         split = chaptergen.split_intros(chapters, levels)
         assert [c["title"] for c in split] == [
-            "Megitsune", "Intro to Road Of Resistance", "Road Of Resistance"
+            "Kagenami", "Intro to Path Of Embers", "Path Of Embers"
         ]
         assert split[1]["start"] == 205.0 and not split[1].get("estimated")
         assert split[2].get("estimated") is True

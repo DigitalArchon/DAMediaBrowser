@@ -375,8 +375,8 @@ class _Fit:
 
 
 def _plain(text: str | None) -> str:
-    """Lower case, letters and digits only: "Gimme Chocolate!!" and "gimme
-    chocolate" alike."""
+    """Lower case, letters and digits only: "Pass Me Honey!!" and "pass
+    me honey" alike."""
     return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text or "").casefold())
 
 
@@ -384,7 +384,7 @@ def artist_matches(release: dict, video: dict, library_root=None, extra: str = "
     """Whether the release is by an artist the video's name or folders (or
     `extra`, what the person said it's known as) mention. Without it, a
     length that happens to match lets in anyone's album - an indie "Red
-    Fox" for BABYMETAL's Red Fox Festival."""
+    Fox" for VELVETINE's Grey Owl Festival."""
     path = PurePath(video["path"])
     parts = [video.get("display_name", "")] + list(path.parts[-4:])
     if library_root:
@@ -432,8 +432,8 @@ def title_matches(release: dict, video: dict, library_root=None, extra: str = ""
     with the video's name or folders (or `extra`, what the person said it's
     known as). The artist's self-titled studio album has the same songs as
     a concert and can have its length too, but the songs in another order:
-    "BABYMETAL" has nothing left to share with "Apocrypha The Black Mass",
-    where "LIVE AT WEMBLEY" shares "wembley"."""
+    "VELVETINE" has nothing left to share with "Vesper The Long Night",
+    where "LIVE AT ASHGROVE" shares "ashgrove"."""
     title = _words(release.get("title")) - _words(release.get("artist"))
     return bool(title & _words(_context(video, library_root, extra)))
 
@@ -453,10 +453,10 @@ def predates(release: dict, video: dict, library_root=None, extra: str = "") -> 
     """Whether the release came out before every year the video's name and
     folders mention, so can't be a recording of it. A show is named for
     its tour's years or the day it was played or broadcast, and a release
-    of it comes after: BABYMETAL's LEGEND - MM (2024) isn't the broadcast
-    "20260419 ... WORLD TOUR 2025-2026 ... LEGEND - METAL FORTH", though the
+    of it comes after: VELVETINE's CHRONICLE - NN (2024) isn't the broadcast
+    "20260419 ... WORLD TOUR 2025-2026 ... CHRONICLE - IRON TIDE", though the
     lengths of its first two discs add up to it within 20 seconds and both
-    are LEGENDs. A file named for when its disc came out mentions that
+    are CHRONICLEs. A file named for when its disc came out mentions that
     year, so it never predates its own release."""
     came_out = _years((release.get("date") or "")[:4]) or _years(release.get("title"))
     mentioned = _years(_context(video, library_root, extra))
@@ -505,7 +505,7 @@ def has_songs(tracks: list[dict], count: int) -> bool:
 
 def _setlist_position(title: str | None, setlist: list[str]) -> int | None:
     """Where on the setlist a chapter's title is, if it's one of its songs -
-    "Headbangeeeeerrrrr!!!!! (cont.)" being Headbangeeeeerrrrr!!!!! still."""
+    "Overdriiiiiiveeee!!!!! (cont.)" being Overdriiiiiiveeee!!!!! still."""
     plain = _plain(title)
     if not plain:
         return None
@@ -533,7 +533,7 @@ def out_of_order(chapters: list[dict], setlist: list[str]) -> list[int]:
 
 def _has_foreign_script(title: str | None) -> bool:
     """Letters in a script other than Latin - Japanese, or the Cyrillic that
-    mis-decoded Japanese punctuation turns into ("Doki Doki в")."""
+    mis-decoded Japanese punctuation turns into ("Tsuki Tsuki в")."""
     for ch in title or "":
         if ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN"):
             return True
@@ -657,7 +657,7 @@ class _Step:
             ):
                 continue
             # The longest title the file's name contains is the song; a
-            # shorter one inside it ("Karate" in "Karate (Live)") is a guess.
+            # shorter one inside it ("Mizukumo" in "Mizukumo (Live)") is a guess.
             key = (len(title), -abs((length or video["duration"]) - video["duration"]))
             if best is None or key > best[0]:
                 best = (key, recording)

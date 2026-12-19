@@ -4,8 +4,8 @@
 
 A disc's embedded chapter names, or a tracklist from a Japanese release,
 leave the songs unsearchable by the names anyone outside Japan knows them
-by. That name is rarely a translation: "いいね!" is released in the West as
-"Iine!", not "So Good". This asks the model for each title as the song is
+by. That name is rarely a translation: "きらくも!" is released in the West as
+"Kirakumo!", not "Glitter Cloud". This asks the model for each title as the song is
 officially known in English-language releases - romanised, or its
 official English title where it has one -
 shows the before and after, and keeps the original on the chapter so a

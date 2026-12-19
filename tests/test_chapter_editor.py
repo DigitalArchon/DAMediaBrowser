@@ -61,7 +61,7 @@ def editor(app, window, tmp_path):
     player = FakePlayer()
     window.editor._player_factory = lambda: player
     video = file_video(tmp_path, 900.0, starts=(0.0, 300.0))
-    video["chapters"][1].update(title="Megitsune", source="menu")
+    video["chapters"][1].update(title="Kagenami", source="menu")
     window.data = store.default_library(str(tmp_path / "media"))
     window.data["videos"] = {"v": video}
     window.refresh_library()
@@ -350,7 +350,7 @@ class TestEndingAChapterHere:
         ed.handle_key(Qt.Key_E, Qt.NoModifier)
         marks = ed.sheet.marks()
         assert [m.start for m in marks] == [0.0, 280.0]
-        assert marks[1].title == "Megitsune", "the same chapter, starting sooner"
+        assert marks[1].title == "Kagenami", "the same chapter, starting sooner"
         assert ed.selected() == 1 and ed.message.text() == "Chapter 2 starts at 4:40.0."
         assert ed.sheet.length_of(0) + ed.sheet.length_of(1) == 900.0
 
@@ -394,7 +394,7 @@ class TestBoundariesKeepTheirOrder:
         ed.move_selected_here()
         marks = ed.sheet.marks()
         assert [(m.start, m.title) for m in marks] == [
-            (0.0, None), (300.0, "Megitsune"), (600.0, "Northbound"),
+            (0.0, None), (300.0, "Kagenami"), (600.0, "Northbound"),
         ]
         assert ed.message.text() == "Can't move it there: the next one starts at 10:00."
 
@@ -414,7 +414,7 @@ class TestBoundariesKeepTheirOrder:
         QTest.mouseRelease(timeline, Qt.LeftButton, Qt.NoModifier,
                            QPoint(round(timeline.x_for(880.0)), y))
         assert [m.start for m in ed.sheet.marks()] == [0.0, 598.0, 600.0]
-        assert ed.sheet.marks()[1].title == "Megitsune", "still the second chapter"
+        assert ed.sheet.marks()[1].title == "Kagenami", "still the second chapter"
 
 
 class TestUndo:
@@ -497,7 +497,7 @@ class TestTheSelectionKeepsUpWithPlayback:
         at(ed, player, 299.0)
         assert ed.selected() == 0
         at(ed, player, 300.5)
-        assert ed.selected() == 1 and ed.name.text() == "Megitsune"
+        assert ed.selected() == 1 and ed.name.text() == "Kagenami"
         assert ed.timeline.selected == 1
 
     def test_a_chapter_picked_stays_picked_until_playback_moves_on(self, editor):
@@ -674,10 +674,10 @@ class TestMarking:
         ed.handle_key(Qt.Key_M, Qt.NoModifier)
         assert [m.start for m in ed.sheet.marks()] == [0.0, 300.0, 512.3]
         assert ed.selected() == 2
-        ed.name.setText("Karate")
+        ed.name.setText("Mizukumo")
         ed._name_entered()
-        assert ed.sheet.marks()[2].title == "Karate"
-        assert ed.timeline.titles[2] == "Karate"
+        assert ed.sheet.marks()[2].title == "Mizukumo"
+        assert ed.timeline.titles[2] == "Mizukumo"
 
     def test_enter_in_the_name_gives_the_keys_back(self, editor):
         """It left the keyboard in the name box - the same Enter, passed on
@@ -703,12 +703,12 @@ class TestMarking:
 
     def test_names_in_order_name_each_new_chapter(self, editor):
         ed, player, _video, _window = editor
-        ed.names.setPlainText("Opening\nMegitsune\nKarate")
+        ed.names.setPlainText("Opening\nKagenami\nMizukumo")
         ed._on_names_changed()
         at(ed, player, 600.0)
         ed.insert_here()
         assert ed.sheet.marks()[2].title == "Opening", "the first name not on a chapter"
-        assert ed.next_name.text() == "Next: Karate"
+        assert ed.next_name.text() == "Next: Mizukumo"
 
     def test_a_chapter_on_top_of_another_is_refused(self, editor):
         ed, player, _video, _window = editor
@@ -741,7 +741,7 @@ class TestSaving:
         assert not window.now_playing_bar.isHidden()
         assert "chapter_origin" not in video, "still the file's own chapters"
         assert [(c["title"], c["source"]) for c in video["chapters"]] == [
-            ("Opening", "manual"), ("Megitsune", "menu"),
+            ("Opening", "manual"), ("Kagenami", "menu"),
         ]
 
     def test_new_chapters_are_marked_by_hand(self, editor):

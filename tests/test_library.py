@@ -79,25 +79,25 @@ class TestIncrementalRescan:
         root, _ = media
         data = library.rescan(root)
         video_id = next(iter(data["videos"]))
-        data["videos"][video_id]["chapters"][0]["title"] = "Megitsune"
+        data["videos"][video_id]["chapters"][0]["title"] = "Kagenami"
         data["videos"][video_id]["chapters"][0]["source"] = "manual"
         store.save_library(data)
 
         again = library.rescan(root)
-        assert again["videos"][video_id]["chapters"][0]["title"] == "Megitsune"
+        assert again["videos"][video_id]["chapters"][0]["title"] == "Kagenami"
 
     def test_names_survive_a_full_reprobe_too(self, media, probes):
         root, path = media
         data = library.rescan(root)
         video_id = next(iter(data["videos"]))
-        data["videos"][video_id]["chapters"][0]["title"] = "Megitsune"
+        data["videos"][video_id]["chapters"][0]["title"] = "Kagenami"
         data["videos"][video_id]["chapters"][0]["source"] = "manual"
         store.save_library(data)
 
         path.write_bytes(b"y" * 250)
         again = library.rescan(root)
         assert len(probes) == 2
-        assert again["videos"][video_id]["chapters"][0]["title"] == "Megitsune"
+        assert again["videos"][video_id]["chapters"][0]["title"] == "Kagenami"
 
 
 class TestFingerprint:
@@ -243,7 +243,7 @@ class TestNothingIsLostWhileMediaIsAway:
     def _named(self, root):
         data = library.rescan(root)
         video_id = next(iter(data["videos"]))
-        data["videos"][video_id]["chapters"][0]["title"] = "Megitsune"
+        data["videos"][video_id]["chapters"][0]["title"] = "Kagenami"
         data["videos"][video_id]["chapters"][0]["source"] = "manual"
         store.save_library(data)
         return video_id
@@ -256,7 +256,7 @@ class TestNothingIsLostWhileMediaIsAway:
             library.rescan(root)
         (tmp_path / "unmounted").rename(root)
         stored = store.load_library_for_root(root)
-        assert stored["videos"][video_id]["chapters"][0]["title"] == "Megitsune"
+        assert stored["videos"][video_id]["chapters"][0]["title"] == "Kagenami"
 
     def test_a_missing_file_is_kept_with_its_names(self, media, probes, monkeypatch):
         root, path = media
@@ -264,7 +264,7 @@ class TestNothingIsLostWhileMediaIsAway:
         path.unlink()
         monkeypatch.setattr(scanner, "find_media_units", lambda root, **kw: [])
         data = library.rescan(root)
-        assert data["videos"][video_id]["chapters"][0]["title"] == "Megitsune"
+        assert data["videos"][video_id]["chapters"][0]["title"] == "Kagenami"
         assert library.missing_videos(data) == [video_id]
 
     def test_it_comes_back_named_when_the_file_does(self, media, probes, monkeypatch):
@@ -277,7 +277,7 @@ class TestNothingIsLostWhileMediaIsAway:
         path.write_bytes(contents)
         monkeypatch.setattr(scanner, "find_media_units", lambda root, **kw: [("file", path)])
         data = library.rescan(root)
-        assert data["videos"][video_id]["chapters"][0]["title"] == "Megitsune"
+        assert data["videos"][video_id]["chapters"][0]["title"] == "Kagenami"
         assert library.missing_videos(data) == []
 
     def test_a_file_that_cannot_be_read_this_time_is_kept(self, media, probes, monkeypatch):
@@ -289,7 +289,7 @@ class TestNothingIsLostWhileMediaIsAway:
 
         monkeypatch.setattr(ffprobe_chapters, "read_regular_file_info", failing)
         data = library.rescan(root, force=True)
-        assert data["videos"][video_id]["chapters"][0]["title"] == "Megitsune"
+        assert data["videos"][video_id]["chapters"][0]["title"] == "Kagenami"
 
     def test_a_file_that_is_there_but_no_longer_scanned_is_dropped(
         self, media, probes, monkeypatch
@@ -385,7 +385,7 @@ class TestNetworkLibraries:
         root, path = media
         data = library.rescan(root, network_uri="smb://nas/media")
         old_id = next(iter(data["videos"]))
-        data["videos"][old_id]["chapters"][0]["title"] = "Megitsune"
+        data["videos"][old_id]["chapters"][0]["title"] = "Kagenami"
         data["settings"]["hidden_folders"] = [str(root / "Extras")]
         store.save_library(data)
         config.ARTWORK_DIR.mkdir(parents=True, exist_ok=True)
@@ -400,7 +400,7 @@ class TestNetworkLibraries:
         moved = store.load_library_for_root(new_root)
         (new_id, video), = moved["videos"].items()
         assert video["path"] == str(new_root.resolve() / path.name)
-        assert video["chapters"][0]["title"] == "Megitsune"
+        assert video["chapters"][0]["title"] == "Kagenami"
         assert moved["settings"]["hidden_folders"] == [str(new_root.resolve() / "Extras")]
         assert artwork.lookup(new_id) is not None
         assert [lib["root"] for lib in store.list_libraries()] == [str(new_root.resolve())]
@@ -423,7 +423,7 @@ class TestHiddenTitlesSurviveRescans:
         # Every Blu-ray title is re-read on every rescan, so the flag has to
         # be carried over rather than just left in place.
         root, _ = media
-        disc = root / "Worlds Collide"
+        disc = root / "Tides Meet"
         disc.mkdir()
         titles = [
             {"title_idx": idx, "playlist": idx, "duration": 600.0,
@@ -451,7 +451,7 @@ class TestBluRayTitles:
     @pytest.fixture
     def disc(self, media, monkeypatch):
         root, _ = media
-        disc = root / "Omega Alive"
+        disc = root / "Delta Awake"
         disc.mkdir()
         monkeypatch.setattr(scanner, "find_media_units", lambda root, **kw: [("bluray", disc)])
         seen = {}
@@ -485,13 +485,13 @@ class TestBluRayTitles:
         root, path, _ = disc
         data = library.rescan(root)
         extra = data["videos"][store.make_video_id("bluray", path, 1)]
-        assert extra["display_name"] == "Omega Alive - Title 2"
+        assert extra["display_name"] == "Delta Awake - Title 2"
         library.set_custom_name(extra, "  Behind the Scenes ")
         store.save_library(data)
         again = library.rescan(root)["videos"][store.make_video_id("bluray", path, 1)]
         assert again["display_name"] == "Behind the Scenes"
         library.set_custom_name(again, "")
-        assert again["display_name"] == "Omega Alive - Title 2"
+        assert again["display_name"] == "Delta Awake - Title 2"
         assert "custom_name" not in again
 
 
@@ -508,7 +508,7 @@ class TestDuplicateTitles:
         assert [t["title_idx"] for t in kept] == [1, 2]
 
     def test_a_copy_with_a_stub_clip_added_is_the_same_video(self):
-        # Nightwish's Decades: the chaptered copy adds a 0.4s clip.
+        # A box set's anthology disc: the chaptered copy adds a 0.4s clip.
         titles = [self.title(0, 1003, 7900.9, 22), self.title(1, 3, 7900.5, 1),
                   self.title(4, 1, 44.9, 1), self.title(8, 1001, 45.3, 2)]
         clips = {1003: ["00003", "00004"], 3: ["00003"], 1: ["00001"], 1001: ["00001", "00004"]}

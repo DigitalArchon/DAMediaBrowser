@@ -24,7 +24,7 @@ class TestFormatSeconds:
 
 class TestChapterLabel:
     def test_a_titled_chapter_shows_its_title(self):
-        assert utils.chapter_label(0, chapter("Megitsune")) == "Megitsune"
+        assert utils.chapter_label(0, chapter("Kagenami")) == "Kagenami"
 
     def test_an_untitled_chapter_falls_back_to_its_number(self):
         assert utils.chapter_label(2, chapter(None)) == "Chapter 3"
@@ -34,24 +34,24 @@ class TestChapterLabel:
 class TestSetChapterTitle:
     def test_a_title_is_stored_with_its_source(self):
         ch = chapter()
-        utils.set_chapter_title(ch, "Gimme Chocolate", "musicbrainz")
-        assert ch["title"] == "Gimme Chocolate"
+        utils.set_chapter_title(ch, "Pass Me Honey", "musicbrainz")
+        assert ch["title"] == "Pass Me Honey"
         assert ch["source"] == "musicbrainz"
 
     def test_surrounding_whitespace_is_stripped(self):
         ch = chapter()
-        utils.set_chapter_title(ch, "  Road of Resistance  ")
-        assert ch["title"] == "Road of Resistance"
+        utils.set_chapter_title(ch, "  Path of Embers  ")
+        assert ch["title"] == "Path of Embers"
 
     def test_clearing_a_title_returns_the_chapter_to_its_number(self):
-        ch = chapter("Karate", source="manual")
+        ch = chapter("Mizukumo", source="manual")
         utils.set_chapter_title(ch, "")
         assert ch["title"] is None
         assert ch["source"] == "auto-numbered"
 
     def test_a_whitespace_only_title_counts_as_clearing_it(self):
         # Otherwise a rescan would carry a blank 'manual' title forward for good.
-        ch = chapter("Karate", source="manual")
+        ch = chapter("Mizukumo", source="manual")
         utils.set_chapter_title(ch, "   ")
         assert ch["title"] is None
         assert ch["source"] == "auto-numbered"
@@ -87,9 +87,9 @@ class TestParsePastedTracklist:
         ]
 
     def test_what_a_title_ends_with_is_kept(self):
-        text = "White Flame -Byakuen-\nCatch me if you can / Elevator Girl (medley)\n- Bulleted"
+        text = "Grey Ember -Haiiro-\nFind me where you can / Escalator Boy (medley)\n- Bulleted"
         assert [t["title"] for t in utils.parse_pasted_tracklist(text)] == [
-            "White Flame -Byakuen-", "Catch me if you can / Elevator Girl (medley)", "Bulleted",
+            "Grey Ember -Haiiro-", "Find me where you can / Escalator Boy (medley)", "Bulleted",
         ]
 
     def test_a_number_that_is_not_a_duration_stays_in_the_title(self):
@@ -99,15 +99,15 @@ class TestParsePastedTracklist:
 class TestExportNamedChapters:
     def test_named_chapters_round_trip_back_through_the_parser(self):
         chapters = [
-            chapter("Megitsune", 0, 263),
+            chapter("Kagenami", 0, 263),
             chapter(None, 263, 400),
-            chapter("Karate", 400, 700),
+            chapter("Mizukumo", 400, 700),
         ]
         text = utils.export_named_chapters(chapters)
-        assert text == "4:23 Megitsune\n5:00 Karate"
+        assert text == "4:23 Kagenami\n5:00 Mizukumo"
 
         parsed = utils.parse_pasted_tracklist(text)
-        assert [t["title"] for t in parsed] == ["Megitsune", "Karate"]
+        assert [t["title"] for t in parsed] == ["Kagenami", "Mizukumo"]
         assert [t["length"] for t in parsed] == [263.0, 300.0]
 
     def test_untitled_chapters_are_omitted(self):
@@ -116,28 +116,28 @@ class TestExportNamedChapters:
 
 class TestSearch:
     def test_an_empty_search_matches_everything(self):
-        video = {"display_name": "Live at Budokan"}
+        video = {"display_name": "Live at Starhall"}
         assert utils.matches_search(video, [], "")
 
     def test_a_video_matches_on_its_own_name(self):
-        video = {"display_name": "Live at Budokan"}
-        assert utils.matches_search(video, [], "budokan")
+        video = {"display_name": "Live at Starhall"}
+        assert utils.matches_search(video, [], "starhall")
 
     def test_a_video_matches_on_a_chapter_title(self):
-        video = {"display_name": "Live at Budokan"}
-        assert utils.matches_search(video, [chapter("Megitsune")], "megi")
+        video = {"display_name": "Live at Starhall"}
+        assert utils.matches_search(video, [chapter("Kagenami")], "kage")
 
     def test_a_video_matching_nothing_is_excluded(self):
-        video = {"display_name": "Live at Budokan"}
-        assert not utils.matches_search(video, [chapter("Megitsune")], "karate")
+        video = {"display_name": "Live at Starhall"}
+        assert not utils.matches_search(video, [chapter("Kagenami")], "mizukumo")
 
     def test_untitled_chapters_are_searchable_by_number(self):
         video = {"display_name": "Disc"}
         assert utils.matches_search(video, [chapter(None)], "chapter 1")
 
     def test_matching_chapters_returns_indices_with_the_chapters(self):
-        chapters = [chapter("Megitsune"), chapter("Karate"), chapter("Megitsune Reprise")]
-        assert [i for i, _ in utils.matching_chapters(chapters, "megi")] == [0, 2]
+        chapters = [chapter("Kagenami"), chapter("Mizukumo"), chapter("Kagenami Reprise")]
+        assert [i for i, _ in utils.matching_chapters(chapters, "kage")] == [0, 2]
 
     def test_accents_on_latin_letters_are_ignored(self):
         video = {"display_name": "Café Lumière - Live"}
@@ -169,32 +169,32 @@ class TestSuggestedSearch:
 
     def test_a_numbered_file_borrows_the_album_from_its_folder(self):
         suggestion = self._suggest(
-            "BABYMETAL/10-BABYMETAL-BUDOKAN_THE-ONE-EDITION/1. Doomsday I, II.mkv",
-            "1. Doomsday I, II",
+            "VELVETINE/10-VELVETINE-STARHALL_THE-ANCHOR-EDITION/1. Moonfall I, II.mkv",
+            "1. Moonfall I, II",
         )
-        assert suggestion == "10 BABYMETAL BUDOKAN THE ONE EDITION Doomsday I, II"
+        assert suggestion == "10 VELVETINE STARHALL THE ANCHOR EDITION Moonfall I, II"
 
     def test_what_the_search_would_read_as_syntax_is_left_out(self):
         # "-THE" is "without the" to MusicBrainz: the release was unfindable.
-        name = "[TM] BABYMETAL AWAKENS -THE SUN ALSO RISES- [BDRip 1920x1080 x264 FLAC]"
-        suggestion = self._suggest(f"BABYMETAL/{name}/{name}.mkv", name)
-        assert suggestion == "BABYMETAL AWAKENS THE SUN ALSO RISES"
-        assert utils.search_words('AC/DC "Live" +1 (x)') == "AC DC Live 1 x"
+        name = "[TM] VELVETINE RETURNS -THE MOON GOES ON- [BDRip 1920x1080 x264 FLAC]"
+        suggestion = self._suggest(f"VELVETINE/{name}/{name}.mkv", name)
+        assert suggestion == "VELVETINE RETURNS THE MOON GOES ON"
+        assert utils.search_words('AB/CD "Live" +1 (x)') == "AB CD Live 1 x"
 
     def test_a_folder_already_in_the_name_adds_nothing(self):
         suggestion = self._suggest(
-            "BABYMETAL/BABYMETAL - LIVE AT INTUIT DOME.mkv", "BABYMETAL - LIVE AT INTUIT DOME"
+            "VELVETINE/VELVETINE - LIVE AT LAKESIDE DOME.mkv", "VELVETINE - LIVE AT LAKESIDE DOME"
         )
-        assert suggestion == "BABYMETAL LIVE AT INTUIT DOME"
+        assert suggestion == "VELVETINE LIVE AT LAKESIDE DOME"
 
     def test_the_library_root_is_never_used(self):
         assert self._suggest("Showtime.mkv", "Showtime") == "Showtime"
 
     def test_a_blu_ray_title_number_is_dropped(self):
         suggestion = self._suggest(
-            "Worlds Collide Live", "Worlds Collide Live - Title 8", kind="bluray"
+            "Tides Meet Live", "Tides Meet Live - Title 8", kind="bluray"
         )
-        assert suggestion == "Worlds Collide Live"
+        assert suggestion == "Tides Meet Live"
 
     def test_only_two_folders_are_borrowed(self):
         suggestion = self._suggest("A/B/C/D/song.mkv", "song")
@@ -204,9 +204,9 @@ class TestSuggestedSearch:
         assert self._suggest("1.mkv", "1") == "1"
 
     def test_when_a_tv_recorder_made_it_is_left_out(self):
-        name = ("20260419 2100 [初]BABYMETAL WORLD TOUR 2025-2026 SPECIAL ARENA SHOW IN "
-                "JAPAN LEGEND - METAL FORTH")
-        assert self._suggest(f"BABYMETAL/{name}.ts", name) == (
-            "BABYMETAL WORLD TOUR 2025 2026 SPECIAL ARENA SHOW IN JAPAN LEGEND METAL FORTH"
+        name = ("20260419 2100 [初]VELVETINE WORLD TOUR 2025-2026 SPECIAL ARENA SHOW IN "
+                "JAPAN CHRONICLE - IRON TIDE")
+        assert self._suggest(f"VELVETINE/{name}.ts", name) == (
+            "VELVETINE WORLD TOUR 2025 2026 SPECIAL ARENA SHOW IN JAPAN CHRONICLE IRON TIDE"
         )
         assert self._suggest("20190101.mkv", "20190101") == "20190101"

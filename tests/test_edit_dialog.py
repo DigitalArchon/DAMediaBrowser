@@ -28,9 +28,9 @@ def dialog(app):
 
 class TestDragging:
     def test_onto_an_unnamed_chapter_it_fills_it(self, dialog):
-        d = dialog("Intro", "Megitsune", None, "Karate")
+        d = dialog("Intro", "Kagenami", None, "Mizukumo")
         d.drop(FROM_TABLE, 1, 2, ONTO)
-        assert d.titles() == ["Intro", "", "Megitsune", "Karate"]
+        assert d.titles() == ["Intro", "", "Kagenami", "Mizukumo"]
 
     def test_onto_a_named_one_it_goes_there_and_the_rest_close_up(self, dialog):
         d = dialog("A", "B", "C", "D", "E")

@@ -53,7 +53,7 @@ def window(app, tmp_path, monkeypatch):
     w = MainWindow()
     w.data = store.default_library(str(root))
     w.data["videos"] = {
-        "live": _video(root / "Live" / "Budokan.mkv", "Budokan"),
+        "live": _video(root / "Live" / "Starhall.mkv", "Starhall"),
         "trailer": _video(root / "Extras" / "Trailers" / "Teaser.mkv", "Teaser", 1),
     }
     refreshed(w)
@@ -124,7 +124,7 @@ class TestMenus:
         window.open_video("live")
         item = window.detail.tree.topLevelItem(0)
         _trigger(window.detail.context_menu_for(item), "Open Containing Folder")
-        assert [v["display_name"] for v in shown] == ["Budokan", "Budokan"]
+        assert [v["display_name"] for v in shown] == ["Starhall", "Starhall"]
 
     def test_a_deep_video_offers_every_level_to_hide(self, window):
         labels = _labels(window.grid.context_menu_for(_grid_item(window, "trailer")))
@@ -329,12 +329,12 @@ class TestHidingOneTitle:
     @pytest.fixture
     def disc(self, window, tmp_path):
         root = tmp_path / "media"
-        folder = root / "Live" / "Worlds Collide"
+        folder = root / "Live" / "Tides Meet"
         folder.mkdir(parents=True)
         for idx in (0, 7, 9):
             window.data["videos"][f"title{idx}"] = {
                 "type": "bluray", "path": str(folder), "title_idx": idx,
-                "display_name": f"Worlds Collide - Title {idx + 1}",
+                "display_name": f"Tides Meet - Title {idx + 1}",
                 "duration": 600.0,
                 "chapters": [{"title": None, "start": 0.0, "end": 600.0,
                               "source": "auto-numbered"}],

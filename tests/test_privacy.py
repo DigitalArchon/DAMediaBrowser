@@ -53,10 +53,10 @@ class TestNothingGoesOutUntilAllowed:
 
     def test_musicbrainz(self, shipped_privacy, requests):
         with pytest.raises(musicbrainz.MusicBrainzError, match="Settings → Privacy"):
-            musicbrainz.search_releases("Babymetal Budokan", fmt="json")
+            musicbrainz.search_releases("Velvetine Starhall", fmt="json")
         assert requests == []
         allow(privacy.MUSICBRAINZ)
-        musicbrainz.search_releases("Babymetal Budokan", fmt="json")
+        musicbrainz.search_releases("Velvetine Starhall", fmt="json")
         assert len(requests) == 1 and "musicbrainz.org" in requests[0]
 
     def test_cover_art(self, shipped_privacy, requests, tmp_path):

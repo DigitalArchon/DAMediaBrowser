@@ -175,7 +175,7 @@ class TestTheModelsReading:
         assert "Folders: Artist / Show" in text
         assert "Button 3 plays chapter 5 (starts 6:40):" in text
         assert "No button plays chapter(s) 1, 4." in text
-        assert "\"Iine!\", not \"line!\"" in text
+        assert "\"Isora!\", not \"lsora!\"" in text
         assert sum(p["type"] == "image_url" for p in parts) == 5
 
     def test_buttons_name_their_chapters_and_the_rest_are_judged(self, disc, menu):
@@ -183,8 +183,8 @@ class TestTheModelsReading:
         reply = json.dumps({
             "show": "x",
             "buttons": [
-                {"button": 1, "title": "BABYMETAL DEATH", "is_title": True},
-                {"button": 2, "title": "Megitsune", "original_title": "メギツネ"},
+                {"button": 1, "title": "VELVETINE DEATH", "is_title": True},
+                {"button": 2, "title": "Kagenami", "original_title": "カゲナミ"},
                 {"button": 3, "title": "Song 4"},
                 {"button": 4, "title": "Play All", "is_title": False},
                 {"button": 9, "title": "nowhere"},
@@ -198,15 +198,15 @@ class TestTheModelsReading:
         })
         result = menu_chapters.parse_reply(reply, video, menu, model="m")
         assert [c["title"] for c in result.chapters] == [
-            "Opening", "BABYMETAL DEATH", "Megitsune", "Intro to Song 4", "Song 4", "Encore",
+            "Opening", "VELVETINE DEATH", "Kagenami", "Intro to Song 4", "Song 4", "Encore",
         ]
         assert [c["source"] for c in result.chapters] == ["ai", "menu", "menu", "ai", "menu", "ai"]
-        assert result.chapters[2]["original_title"] == "メギツネ"
+        assert result.chapters[2]["original_title"] == "カゲナミ"
         rows = {r.chapter: r for r in result.rows}
         assert rows[2].confidence == "high" and rows[2].note == menu_chapters.MENU_NOTE
         assert rows[1].note == "not on the menu: 57s"
         assert rows[6].confidence == "low", "Play All's chapter is judged, not read"
-        assert result.mapping()[1] == (1, "BABYMETAL DEATH", None, "menu")
+        assert result.mapping()[1] == (1, "VELVETINE DEATH", None, "menu")
 
     def test_an_unreadable_button_leaves_its_chapter_alone(self, disc, menu):
         video = title_video(disc[0])

@@ -44,11 +44,11 @@ def probes(monkeypatch):
 
 @pytest.fixture
 def share(tmp_path):
-    """MusicVids on a NAS (192.168.1.5): BABYMETAL's two shows, and another
+    """MusicVids on a NAS (192.168.1.5): VELVETINE's two shows, and another
     band's."""
     music = tmp_path / "server=192.168.1.5" / "MusicVids"
-    for i, rel in enumerate(("BABYMETAL/Budokan.mkv", "BABYMETAL/Wembley.mkv",
-                             "Ado/Saitama.mkv")):
+    for i, rel in enumerate(("VELVETINE/Starhall.mkv", "VELVETINE/Ashgrove.mkv",
+                             "Orrin/Brightwater.mkv")):
         path = music / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"x" * (100 + i))
@@ -59,7 +59,7 @@ def resolved(path) -> str:
     return str(path.resolve())
 
 
-def named(root, stem, titles=("Megitsune", "Karate")) -> None:
+def named(root, stem, titles=("Kagenami", "Mizukumo")) -> None:
     """Name a video's chapters by hand, as the window would, and save."""
     data = store.load_library_for_root(root)
     video = next(v for v in data["videos"].values() if v["path"].endswith(f"{stem}.mkv"))
@@ -80,125 +80,125 @@ def library_files() -> list:
 
 class TestAddingAroundAndInside:
     def test_adding_the_folder_around_a_library_keeps_its_work(self, share):
-        babymetal = share / "BABYMETAL"
-        library.rescan(babymetal)
-        named(babymetal, "Budokan")
+        velvetine = share / "VELVETINE"
+        library.rescan(velvetine)
+        named(velvetine, "Starhall")
 
         data = library.rescan(share)
 
         assert len(data["videos"]) == 3
-        assert titles(share, "Budokan") == ["Megitsune", "Karate"]
+        assert titles(share, "Starhall") == ["Kagenami", "Mizukumo"]
         assert len(library_files()) == 1, "the two now share one file"
         listed = {lib["root"]: lib for lib in store.list_libraries()}
-        assert listed[resolved(babymetal)]["within"] == resolved(share)
-        assert listed[resolved(babymetal)]["video_count"] == 2
+        assert listed[resolved(velvetine)]["within"] == resolved(share)
+        assert listed[resolved(velvetine)]["video_count"] == 2
         assert listed[resolved(share)]["video_count"] == 3
 
     def test_adding_a_folder_inside_a_library_keeps_its_work(self, share):
         library.rescan(share)
-        named(share, "Wembley")
+        named(share, "Ashgrove")
 
-        data = library.rescan(share / "BABYMETAL")
+        data = library.rescan(share / "VELVETINE")
 
         assert len(data["videos"]) == 2
-        assert titles(share / "BABYMETAL", "Wembley") == ["Megitsune", "Karate"]
+        assert titles(share / "VELVETINE", "Ashgrove") == ["Kagenami", "Mizukumo"]
 
     def test_naming_in_either_names_it_in_both(self, share):
-        library.rescan(share / "BABYMETAL")
+        library.rescan(share / "VELVETINE")
         library.rescan(share)
 
-        named(share, "Budokan", ("Gimme Chocolate!!", "Road of Resistance"))
-        assert titles(share / "BABYMETAL", "Budokan") == ["Gimme Chocolate!!",
-                                                          "Road of Resistance"]
-        named(share / "BABYMETAL", "Wembley", ("Iine!", "Distortion"))
-        assert titles(share, "Wembley") == ["Iine!", "Distortion"]
+        named(share, "Starhall", ("Pass Me Honey!!", "Path of Embers"))
+        assert titles(share / "VELVETINE", "Starhall") == ["Pass Me Honey!!",
+                                                          "Path of Embers"]
+        named(share / "VELVETINE", "Ashgrove", ("Kirakumo!", "Fracture"))
+        assert titles(share, "Ashgrove") == ["Kirakumo!", "Fracture"]
 
     def test_an_older_copy_open_elsewhere_cant_undo_a_change(self, share):
         """Both libraries on the shelf: each holds its own copy of the videos
         they share, and saving one mustn't put back what the other changed."""
-        library.rescan(share / "BABYMETAL")
+        library.rescan(share / "VELVETINE")
         library.rescan(share)
         music = store.load_library_for_root(share)
-        babymetal = store.load_library_for_root(share / "BABYMETAL")
+        velvetine = store.load_library_for_root(share / "VELVETINE")
 
-        video_id = next(k for k, v in music["videos"].items() if "Budokan" in v["path"])
-        music["videos"][video_id]["custom_name"] = "Budokan 2014"
+        video_id = next(k for k, v in music["videos"].items() if "Starhall" in v["path"])
+        music["videos"][video_id]["custom_name"] = "Starhall 2014"
         store.save_library(music)
-        babymetal["settings"]["hidden_folders"] = []  # some other change
-        store.save_library(babymetal)
+        velvetine["settings"]["hidden_folders"] = []  # some other change
+        store.save_library(velvetine)
 
         assert store.load_library_for_root(share)["videos"][video_id]["custom_name"] == (
-            "Budokan 2014"
+            "Starhall 2014"
         )
 
     def test_on_one_shelf_a_shared_video_is_there_once(self, share):
-        library.rescan(share / "BABYMETAL")
+        library.rescan(share / "VELVETINE")
         library.rescan(share)
         shelf = Shelf([store.load_library_for_root(share),
-                       store.load_library_for_root(share / "BABYMETAL")])
+                       store.load_library_for_root(share / "VELVETINE")])
         assert len(shelf.view()["videos"]) == 3
         assert len(list(shelf.view()["videos"])) == 3
 
     def test_a_private_library_inside_keeps_its_videos_private_outside(self, share):
-        library.rescan(share / "BABYMETAL")
-        babymetal = store.load_library_for_root(share / "BABYMETAL")
-        protection.set_library_flag(babymetal, protection.PRIVATE, True)
-        store.save_library(babymetal)
+        library.rescan(share / "VELVETINE")
+        velvetine = store.load_library_for_root(share / "VELVETINE")
+        protection.set_library_flag(velvetine, protection.PRIVATE, True)
+        store.save_library(velvetine)
         music = library.rescan(share)
 
         private = {v["path"].split("/")[-1] for v in music["videos"].values()
                    if protection.is_private(music, v)}
-        assert private == {"Budokan.mkv", "Wembley.mkv"}
-        video = next(v for v in music["videos"].values() if "Budokan" in v["path"])
-        assert protection.label(music, video) == "Private (BABYMETAL)"
+        assert private == {"Starhall.mkv", "Ashgrove.mkv"}
+        video = next(v for v in music["videos"].values() if "Starhall" in v["path"])
+        assert protection.label(music, video) == "Private (VELVETINE)"
 
 
 class TestForgetting:
     def test_forgetting_a_library_inside_another_loses_nothing(self, share):
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
-        named(share, "Budokan")
+        library.rescan(share / "VELVETINE")
+        named(share, "Starhall")
 
-        plan = store.forget_plan(share / "BABYMETAL")
+        plan = store.forget_plan(share / "VELVETINE")
         assert plan["lost"] == {} and plan["kept_by"] == [resolved(share)]
-        store.delete_library(share / "BABYMETAL")
+        store.delete_library(share / "VELVETINE")
 
-        assert not store.has_library(share / "BABYMETAL")
-        assert titles(share, "Budokan") == ["Megitsune", "Karate"]
+        assert not store.has_library(share / "VELVETINE")
+        assert titles(share, "Starhall") == ["Kagenami", "Mizukumo"]
 
     def test_and_adding_it_again_finds_it_all_there(self, share):
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
-        named(share / "BABYMETAL", "Wembley")
-        store.delete_library(share / "BABYMETAL")
+        library.rescan(share / "VELVETINE")
+        named(share / "VELVETINE", "Ashgrove")
+        store.delete_library(share / "VELVETINE")
 
-        assert "is inside" in sharing.adding(share / "BABYMETAL")
-        data = library.rescan(share / "BABYMETAL")
+        assert "is inside" in sharing.adding(share / "VELVETINE")
+        data = library.rescan(share / "VELVETINE")
 
-        assert store.has_library(share / "BABYMETAL")
+        assert store.has_library(share / "VELVETINE")
         assert len(data["videos"]) == 2
-        assert titles(share / "BABYMETAL", "Wembley") == ["Megitsune", "Karate"]
+        assert titles(share / "VELVETINE", "Ashgrove") == ["Kagenami", "Mizukumo"]
 
     def test_forgetting_the_library_around_one_keeps_the_one(self, share):
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
-        named(share, "Budokan")
-        named(share, "Saitama")
+        library.rescan(share / "VELVETINE")
+        named(share, "Starhall")
+        named(share, "Brightwater")
 
         plan = store.forget_plan(share)
-        assert [v["path"].split("/")[-1] for v in plan["lost"].values()] == ["Saitama.mkv"]
+        assert [v["path"].split("/")[-1] for v in plan["lost"].values()] == ["Brightwater.mkv"]
         text = sharing.forgetting(share)
-        assert "2 videos stay in BABYMETAL" in text
+        assert "2 videos stay in VELVETINE" in text
         assert "1 video - 1 with titles or chapters given here - are in no other" in text
         store.delete_library(share)
 
-        assert not store.has_library(share) and store.has_library(share / "BABYMETAL")
-        assert titles(share / "BABYMETAL", "Budokan") == ["Megitsune", "Karate"]
+        assert not store.has_library(share) and store.has_library(share / "VELVETINE")
+        assert titles(share / "VELVETINE", "Starhall") == ["Kagenami", "Mizukumo"]
         assert list(store.backup_dir().glob("*.json")), "a copy is kept"
 
     def test_forgetting_the_last_library_says_what_goes(self, share):
         library.rescan(share)
-        named(share, "Saitama")
+        named(share, "Brightwater")
         text = sharing.forgetting(share)
         assert "3 videos - 1 with titles or chapters given here" in text
         assert "never touched" in text
@@ -210,58 +210,58 @@ class TestStoredApartBefore:
         shared: the outer takes the inner's work, the further-along copy of
         a video they both had winning."""
         library.rescan(share)
-        named(share, "Budokan")
+        named(share, "Starhall")
         music_file = library_files()[0]
         raw = json.loads(music_file.read_text())
-        inner = {vid: v for vid, v in raw["videos"].items() if "BABYMETAL" in v["path"]}
-        wembley = next(vid for vid, v in inner.items() if "Wembley" in v["path"])
-        for chapter, title in zip(inner[wembley]["chapters"], ("Iine!", "Distortion"),
+        inner = {vid: v for vid, v in raw["videos"].items() if "VELVETINE" in v["path"]}
+        ashgrove = next(vid for vid, v in inner.items() if "Ashgrove" in v["path"])
+        for chapter, title in zip(inner[ashgrove]["chapters"], ("Kirakumo!", "Fracture"),
                                   strict=True):
             chapter["title"], chapter["source"] = title, "manual"
-        babymetal_root = resolved(share / "BABYMETAL")
-        inner_raw = {"settings": dict(raw["settings"], library_root=babymetal_root),
+        velvetine_root = resolved(share / "VELVETINE")
+        inner_raw = {"settings": dict(raw["settings"], library_root=velvetine_root),
                      "videos": inner}
-        store._file_for_root(babymetal_root).write_text(json.dumps(inner_raw))
-        os.utime(store._file_for_root(babymetal_root), ns=(1, 1))
+        store._file_for_root(velvetine_root).write_text(json.dumps(inner_raw))
+        os.utime(store._file_for_root(velvetine_root), ns=(1, 1))
 
         assert store.merge_overlapping() == 1
 
         assert len(library_files()) == 1
-        assert titles(share, "Wembley") == ["Iine!", "Distortion"]
-        assert titles(share, "Budokan") == ["Megitsune", "Karate"]
-        assert store.has_library(babymetal_root)
+        assert titles(share, "Ashgrove") == ["Kirakumo!", "Fracture"]
+        assert titles(share, "Starhall") == ["Kagenami", "Mizukumo"]
+        assert store.has_library(velvetine_root)
 
 
 class TestMovedAndRenamed:
     def test_a_renamed_folder_inside_a_library_keeps_its_names(self, share):
         library.rescan(share)
-        named(share, "Budokan")
-        (share / "BABYMETAL").rename(share / "Babymetal")
+        named(share, "Starhall")
+        (share / "VELVETINE").rename(share / "Velvetine")
 
         data = library.rescan(share)
 
         assert data[library.MOVED_KEY] == 2
         assert len(data["videos"]) == 3, "no missing copies left behind"
         assert library.missing_videos(data) == []
-        assert titles(share, "Budokan") == ["Megitsune", "Karate"]
+        assert titles(share, "Starhall") == ["Kagenami", "Mizukumo"]
 
     def test_a_renamed_file_keeps_its_names(self, share):
         library.rescan(share)
-        named(share, "Saitama")
-        (share / "Ado" / "Saitama.mkv").rename(share / "Ado" / "Saitama 2024.mkv")
+        named(share, "Brightwater")
+        (share / "Orrin" / "Brightwater.mkv").rename(share / "Orrin" / "Brightwater 2024.mkv")
 
         library.rescan(share)
 
-        assert titles(share, "Saitama 2024") == ["Megitsune", "Karate"]
+        assert titles(share, "Brightwater 2024") == ["Kagenami", "Mizukumo"]
 
     def test_two_files_alike_are_left_missing_rather_than_guessed(self, share):
         library.rescan(share)
-        named(share, "Saitama")
-        ado = share / "Ado" / "Saitama.mkv"
-        stat = ado.stat()
-        ado.rename(share / "Ado" / "One.mkv")
-        twin = share / "Ado" / "Two.mkv"
-        twin.write_bytes((share / "Ado" / "One.mkv").read_bytes())
+        named(share, "Brightwater")
+        orrin = share / "Orrin" / "Brightwater.mkv"
+        stat = orrin.stat()
+        orrin.rename(share / "Orrin" / "One.mkv")
+        twin = share / "Orrin" / "Two.mkv"
+        twin.write_bytes((share / "Orrin" / "One.mkv").read_bytes())
         os.utime(twin, ns=(stat.st_atime_ns, stat.st_mtime_ns))
 
         data = library.rescan(share)
@@ -271,7 +271,7 @@ class TestMovedAndRenamed:
 
     def test_a_renamed_library_folder_is_located(self, share, tmp_path):
         library.rescan(share)
-        named(share, "Wembley")
+        named(share, "Ashgrove")
         renamed = share.parent / "Music Videos"
         share.rename(renamed)
 
@@ -279,48 +279,48 @@ class TestMovedAndRenamed:
         library.relocate(share, renamed)
 
         assert not store.has_library(share) and store.has_library(renamed)
-        assert titles(renamed, "Wembley") == ["Megitsune", "Karate"]
+        assert titles(renamed, "Ashgrove") == ["Kagenami", "Mizukumo"]
         assert library.missing_videos(store.load_library_for_root(renamed)) == []
 
     def test_a_nas_with_a_new_address_moves_every_library_on_it(self, share, tmp_path):
         """Located from the library inside: the one around it is at the same
         place on the new address, so the whole share moved."""
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
-        named(share, "Saitama")
-        named(share, "Budokan")
+        library.rescan(share / "VELVETINE")
+        named(share, "Brightwater")
+        named(share, "Starhall")
         new_share = tmp_path / "server=192.168.1.9" / "MusicVids"
         new_share.parent.mkdir()
         share.rename(new_share)
 
-        assert library.relocation(share / "BABYMETAL", new_share / "BABYMETAL") == (
+        assert library.relocation(share / "VELVETINE", new_share / "VELVETINE") == (
             resolved(share), resolved(new_share)
         )
-        assert "the whole share moved" in sharing.locating(share / "BABYMETAL",
-                                                            new_share / "BABYMETAL")
-        library.relocate(share / "BABYMETAL", new_share / "BABYMETAL")
+        assert "the whole share moved" in sharing.locating(share / "VELVETINE",
+                                                            new_share / "VELVETINE")
+        library.relocate(share / "VELVETINE", new_share / "VELVETINE")
 
         roots = {lib["root"] for lib in store.list_libraries()}
-        assert roots == {resolved(new_share), resolved(new_share / "BABYMETAL")}
-        assert titles(new_share, "Saitama") == ["Megitsune", "Karate"]
-        assert titles(new_share / "BABYMETAL", "Budokan") == ["Megitsune", "Karate"]
+        assert roots == {resolved(new_share), resolved(new_share / "VELVETINE")}
+        assert titles(new_share, "Brightwater") == ["Kagenami", "Mizukumo"]
+        assert titles(new_share / "VELVETINE", "Starhall") == ["Kagenami", "Mizukumo"]
 
     def test_a_library_moved_to_another_nas_alone_leaves_the_rest(self, share, tmp_path):
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
-        named(share, "Budokan")
-        named(share, "Saitama")
-        other_nas = tmp_path / "server=nas2" / "Concerts" / "BABYMETAL"
+        library.rescan(share / "VELVETINE")
+        named(share, "Starhall")
+        named(share, "Brightwater")
+        other_nas = tmp_path / "server=nas2" / "Concerts" / "VELVETINE"
         other_nas.parent.mkdir(parents=True)
-        (share / "BABYMETAL").rename(other_nas)
+        (share / "VELVETINE").rename(other_nas)
 
-        library.relocate(share / "BABYMETAL", other_nas)
+        library.relocate(share / "VELVETINE", other_nas)
 
         assert store.has_library(other_nas) and store.has_library(share)
-        assert titles(other_nas, "Budokan") == ["Megitsune", "Karate"]
+        assert titles(other_nas, "Starhall") == ["Kagenami", "Mizukumo"]
         music = store.load_library_for_root(share)
-        assert [v["path"].split("/")[-1] for v in music["videos"].values()] == ["Saitama.mkv"]
-        assert titles(share, "Saitama") == ["Megitsune", "Karate"]
+        assert [v["path"].split("/")[-1] for v in music["videos"].values()] == ["Brightwater.mkv"]
+        assert titles(share, "Brightwater") == ["Kagenami", "Mizukumo"]
 
     def test_a_share_that_moved_is_adopted_when_added_at_its_new_place(self, share,
                                                                        tmp_path):
@@ -329,7 +329,7 @@ class TestMovedAndRenamed:
         from mediabrowser.core import catalog
 
         library.rescan(share)
-        named(share, "Saitama")
+        named(share, "Brightwater")
         new_share = tmp_path / "server=192.168.1.9" / "MusicVids"
         new_share.parent.mkdir()
         share.rename(new_share)
@@ -337,7 +337,7 @@ class TestMovedAndRenamed:
         found = catalog.find_moved(new_share)
         assert found is not None and found.old_root == resolved(share)
         catalog.adopt(found)
-        assert titles(new_share, "Saitama") == ["Megitsune", "Karate"]
+        assert titles(new_share, "Brightwater") == ["Kagenami", "Mizukumo"]
 
 
 # --- in the window -------------------------------------------------------------
@@ -347,7 +347,7 @@ class TestTheWindow:
     def test_adding_a_folder_around_a_library_asks_first(self, window, share, monkeypatch):
         from mediabrowser.gui import main_window
 
-        library.rescan(share / "BABYMETAL")
+        library.rescan(share / "VELVETINE")
         asked, scanned = [], []
         monkeypatch.setattr(main_window.file_dialogs, "existing_directory",
                             lambda *a, **k: str(share))
@@ -359,7 +359,7 @@ class TestTheWindow:
         window.choose_folder()
 
         assert "contains a library you already have" in asked[0]
-        assert "BABYMETAL - 2 videos" in asked[0] and "Nothing is lost" in asked[0]
+        assert "VELVETINE - 2 videos" in asked[0] and "Nothing is lost" in asked[0]
         assert scanned == [], "cancelled: nothing scanned"
 
     def test_rescanning_a_library_doesnt_ask(self, window, share, monkeypatch):
@@ -376,33 +376,33 @@ class TestTheWindow:
 
     def test_the_panel_says_which_library_one_is_inside(self, window, share):
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
+        library.rescan(share / "VELVETINE")
         window.libraries.refresh()
         texts = [window.libraries.list.item(row).text()
                  for row in range(window.libraries.list.count())]
-        assert "BABYMETAL\n2 videos · in MusicVids" in texts
+        assert "VELVETINE\n2 videos · in MusicVids" in texts
 
     def test_forgetting_a_library_on_show_takes_it_off_the_shelf(self, window, share,
                                                                  monkeypatch):
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
-        window.show_libraries([resolved(share), resolved(share / "BABYMETAL")])
+        library.rescan(share / "VELVETINE")
+        window.show_libraries([resolved(share), resolved(share / "VELVETINE")])
         panel = window.libraries
         monkeypatch.setattr(panel, "_confirm_forget", lambda root: True)
-        monkeypatch.setattr(panel, "selected_root", lambda: resolved(share / "BABYMETAL"))
+        monkeypatch.setattr(panel, "selected_root", lambda: resolved(share / "VELVETINE"))
 
         panel._forget_selected()
 
         assert window.shown.roots() == [resolved(share)]
         window._save()  # nothing brings the forgotten library back
-        assert not store.has_library(share / "BABYMETAL")
+        assert not store.has_library(share / "VELVETINE")
         assert len(window.data["videos"]) == 3
 
     def test_locating_a_renamed_library_moves_it(self, window, share, monkeypatch):
         from mediabrowser.gui import main_window
 
         library.rescan(share)
-        named(share, "Saitama")
+        named(share, "Brightwater")
         renamed = share.parent / "Music Videos"
         share.rename(renamed)
         monkeypatch.setattr(main_window.file_dialogs, "existing_directory",
@@ -423,13 +423,13 @@ class TestTheWindow:
 
         assert confirmed == ["Move the library to “Music Videos”?"]
         assert scanned == [resolved(renamed)]
-        assert titles(renamed, "Saitama") == ["Megitsune", "Karate"]
+        assert titles(renamed, "Brightwater") == ["Kagenami", "Mizukumo"]
 
 
 class TestRestoring:
     def test_a_forgotten_library_is_restored_names_and_all(self, share):
         library.rescan(share)
-        named(share, "Saitama")
+        named(share, "Brightwater")
         store.delete_library(share)
         assert store.list_libraries() == []
 
@@ -440,43 +440,43 @@ class TestRestoring:
         assert store.restore_backup(backups[0]["path"]) == [resolved(share)]
 
         assert store.has_library(share)
-        assert titles(share, "Saitama") == ["Megitsune", "Karate"]
+        assert titles(share, "Brightwater") == ["Kagenami", "Mizukumo"]
 
     def test_restoring_never_loses_work_done_since(self, share):
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
-        named(share, "Budokan", ("Old", "Names"))
-        store.delete_library(share / "BABYMETAL")
+        library.rescan(share / "VELVETINE")
+        named(share, "Starhall", ("Old", "Names"))
+        store.delete_library(share / "VELVETINE")
         backup = store.list_backups()[0]
-        named(share, "Wembley", ("Iine!", "Distortion"))  # done after the backup
+        named(share, "Ashgrove", ("Kirakumo!", "Fracture"))  # done after the backup
 
         store.restore_backup(backup["path"])
 
-        assert store.has_library(share / "BABYMETAL")
-        assert titles(share, "Wembley") == ["Iine!", "Distortion"]
-        assert titles(share, "Budokan") == ["Old", "Names"]
+        assert store.has_library(share / "VELVETINE")
+        assert titles(share, "Ashgrove") == ["Kirakumo!", "Fracture"]
+        assert titles(share, "Starhall") == ["Old", "Names"]
         assert store.list_backups()[0]["reason"] == store.BACKUP_REASONS["restored"], (
             "what it was restored into is backed up first"
         )
 
     def test_restoring_leaves_a_locked_video_as_it_is(self, share):
         library.rescan(share)
-        named(share, "Saitama")
+        named(share, "Brightwater")
         store.delete_library(share)
         backup = store.list_backups()[0]
         data = library.rescan(share)  # unnamed again, and then locked
-        video = next(v for v in data["videos"].values() if v["path"].endswith("Saitama.mkv"))
+        video = next(v for v in data["videos"].values() if v["path"].endswith("Brightwater.mkv"))
         protection.set_flag(video, protection.LOCKED, True)
         store.save_library(data)
 
         store.restore_backup(backup["path"])
 
-        assert titles(share, "Saitama") == [None, None], "locked: nothing changes it"
-        assert titles(share, "Budokan") == [None, None]
+        assert titles(share, "Brightwater") == [None, None], "locked: nothing changes it"
+        assert titles(share, "Starhall") == [None, None]
 
     def test_restoring_leaves_a_locked_librarys_videos_as_they_are(self, share):
         library.rescan(share)
-        named(share, "Wembley")
+        named(share, "Ashgrove")
         store.delete_library(share)
         backup = store.list_backups()[0]
         data = library.rescan(share)
@@ -485,7 +485,7 @@ class TestRestoring:
 
         store.restore_backup(backup["path"])
 
-        assert titles(share, "Wembley") == [None, None]
+        assert titles(share, "Ashgrove") == [None, None]
 
     def test_a_library_here_already_keeps_its_settings(self, share):
         library.rescan(share)
@@ -504,8 +504,8 @@ class TestRestoring:
         store.delete_library(share)
         backup = store.list_backups()[0]
         with pytest.raises(ValueError):
-            store.delete_backup(share / "Ado" / "Saitama.mkv")
-        assert (share / "Ado" / "Saitama.mkv").exists()
+            store.delete_backup(share / "Orrin" / "Brightwater.mkv")
+        assert (share / "Orrin" / "Brightwater.mkv").exists()
         store.delete_backup(backup["path"])
         assert store.list_backups() == []
 
@@ -515,9 +515,9 @@ class TestDeletingEverything:
         from mediabrowser.core import artwork
 
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
-        named(share, "Saitama")
-        store.delete_library(share / "BABYMETAL")  # leaves a backup
+        library.rescan(share / "VELVETINE")
+        named(share, "Brightwater")
+        store.delete_library(share / "VELVETINE")  # leaves a backup
         config.ensure_artwork_dir()
         cover = artwork.cached_path("some-video")
         cover.write_bytes(b"jpeg")
@@ -545,14 +545,14 @@ class TestRestoreAndDeleteInTheWindow:
         from mediabrowser.gui.dialogs.restore_dialog import RestoreDialog
 
         library.rescan(share)
-        named(share, "Saitama")
+        named(share, "Brightwater")
         store.delete_library(share)
 
         dialog = RestoreDialog(window)
         assert dialog.list.count() == 1 and dialog.restore_button.isEnabled()
         dialog.restore()
         assert dialog.restored == [resolved(share)]
-        assert titles(share, "Saitama") == ["Megitsune", "Karate"]
+        assert titles(share, "Brightwater") == ["Kagenami", "Mizukumo"]
 
     def test_with_no_backups_it_says_so(self, window):
         from mediabrowser.gui.dialogs.restore_dialog import NONE_YET, RestoreDialog
@@ -564,7 +564,7 @@ class TestRestoreAndDeleteInTheWindow:
         from mediabrowser.gui.dialogs import restore_dialog
 
         library.rescan(share)
-        named(share, "Saitama")
+        named(share, "Brightwater")
         store.delete_library(share)
         backup = store.list_backups()[0]
 
@@ -618,7 +618,7 @@ class TestRestoreAndDeleteInTheWindow:
 class TestDeletingOneLibrarysData:
     def test_a_librarys_data_is_deleted_for_good(self, share):
         library.rescan(share)
-        named(share, "Saitama")
+        named(share, "Brightwater")
         store.delete_library(share)  # forgotten: a backup is kept
         store.restore_backup(store.list_backups()[0]["path"])
 
@@ -638,49 +638,49 @@ class TestDeletingOneLibrarysData:
 
     def test_a_nested_librarys_videos_go_from_the_one_around_it_too(self, share):
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
-        named(share, "Budokan")
-        named(share, "Saitama")
-        store.delete_library(share / "BABYMETAL")
+        library.rescan(share / "VELVETINE")
+        named(share, "Starhall")
+        named(share, "Brightwater")
+        store.delete_library(share / "VELVETINE")
         store.restore_backup(store.list_backups()[0]["path"])
 
-        text = sharing.erasing(share / "BABYMETAL")
-        assert "BABYMETAL is inside MusicVids" in text and "deleted from MusicVids too" in text
-        library.delete_library_data(share / "BABYMETAL")
+        text = sharing.erasing(share / "VELVETINE")
+        assert "VELVETINE is inside MusicVids" in text and "deleted from MusicVids too" in text
+        library.delete_library_data(share / "VELVETINE")
 
-        assert not store.has_library(share / "BABYMETAL") and store.has_library(share)
-        assert titles(share, "Saitama") == ["Megitsune", "Karate"], "the rest is untouched"
+        assert not store.has_library(share / "VELVETINE") and store.has_library(share)
+        assert titles(share, "Brightwater") == ["Kagenami", "Mizukumo"], "the rest is untouched"
         assert len(store.load_library_for_root(share)["videos"]) == 1
         for backup in store.list_backups():
-            assert not any("BABYMETAL" in v["path"] for v in backup["videos"].values())
-            assert resolved(share / "BABYMETAL") not in backup["libraries"]
+            assert not any("VELVETINE" in v["path"] for v in backup["videos"].values())
+            assert resolved(share / "VELVETINE") not in backup["libraries"]
         # MusicVids' next rescan finds them again, untitled.
         data = library.rescan(share)
-        budokan = next(v for v in data["videos"].values() if "Budokan" in v["path"])
-        assert len(data["videos"]) == 3 and not sharing.has_work(budokan)
+        starhall = next(v for v in data["videos"].values() if "Starhall" in v["path"])
+        assert len(data["videos"]) == 3 and not sharing.has_work(starhall)
 
     def test_deleting_the_library_around_one_deletes_that_one_too(self, share):
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
-        assert "the library inside it: BABYMETAL" in sharing.erasing(share)
+        library.rescan(share / "VELVETINE")
+        assert "the library inside it: VELVETINE" in sharing.erasing(share)
         library.delete_library_data(share)
         assert store.list_libraries() == []
 
     def test_in_the_window(self, window, share, monkeypatch):
         library.rescan(share)
-        library.rescan(share / "BABYMETAL")
+        library.rescan(share / "VELVETINE")
         window.show_libraries([resolved(share)])
-        video_id = next(k for k, v in window.data["videos"].items() if "Budokan" in v["path"])
+        video_id = next(k for k, v in window.data["videos"].items() if "Starhall" in v["path"])
         window.enqueue_video(video_id)
         assert window.queue.entries()
         monkeypatch.setattr(window, "_confirm_erase", lambda root: False)
-        window.delete_library_data(resolved(share / "BABYMETAL"))
-        assert store.has_library(share / "BABYMETAL"), "cancelled: nothing deleted"
+        window.delete_library_data(resolved(share / "VELVETINE"))
+        assert store.has_library(share / "VELVETINE"), "cancelled: nothing deleted"
 
         monkeypatch.setattr(window, "_confirm_erase", lambda root: True)
-        window.delete_library_data(resolved(share / "BABYMETAL"))
+        window.delete_library_data(resolved(share / "VELVETINE"))
 
-        assert not store.has_library(share / "BABYMETAL")
+        assert not store.has_library(share / "VELVETINE")
         assert window.shown.roots() == [resolved(share)]
         assert len(window.data["videos"]) == 1, "its videos are gone from MusicVids too"
         assert not window.queue.entries(), "and from the queue"

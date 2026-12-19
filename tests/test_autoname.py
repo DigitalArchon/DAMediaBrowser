@@ -142,24 +142,25 @@ def named(chapters, names, source="ai"):
 
 class TestMusicBrainz:
     def test_a_release_that_is_the_whole_video_places_its_chapters(self, services, settings):
-        rid, media = release([("Megitsune", 300.0), ("Karate", 312.0), ("The One", 600.0)])
-        services.releases = [{"id": rid, "title": "Show at Budokan", "date": "2014-01-01",
+        rid, media = release([("Kagenami", 300.0), ("Mizukumo", 312.0), ("The Anchor", 600.0)])
+        services.releases = [{"id": rid, "title": "Show at Starhall", "date": "2014-01-01",
                               "artist": "Artist"}]
         services.media[rid] = media
         outcome = autoname.identify("v", file_video(), options(autoname.MUSICBRAINZ), settings,
                                     services, autoname.Budget(0), "/lib")
         assert outcome.before.state == naming.UNSPLIT and outcome.after.state == naming.NAMED
-        assert [c["title"] for c in outcome.change.chapters] == ["Megitsune", "Karate", "The One"]
+        assert [c["title"] for c in outcome.change.chapters] == [
+            "Kagenami", "Mizukumo", "The Anchor"]
         assert [c["start"] for c in outcome.change.chapters] == [0.0, 300.0, 612.0]
         assert outcome.change.origin == library.ORIGIN_TRACKLIST
         assert outcome.change.release_id == "r1"
         assert outcome.log == [
-            "MusicBrainz: placed 3 chapters by the lengths of “Show at Budokan” (2014)"
+            "MusicBrainz: placed 3 chapters by the lengths of “Show at Starhall” (2014)"
         ]
         assert services.calls[0] == ("search", "Artist Show Concert")
 
     def test_a_release_that_doesnt_add_up_is_not_used(self, services, settings):
-        rid, media = release([("Megitsune", 300.0)])
+        rid, media = release([("Kagenami", 300.0)])
         services.releases = [{"id": rid, "title": "Show", "artist": "Artist"}]
         services.media[rid] = media
         outcome = autoname.identify("v", file_video(), options(autoname.MUSICBRAINZ), settings,
@@ -168,24 +169,24 @@ class TestMusicBrainz:
         assert outcome.log[0].startswith("MusicBrainz: no release of this show whose tracks")
 
     def test_existing_chapters_are_named_but_real_names_are_kept(self, services, settings):
-        rid, media = release([("Intro", 100.0), ("Megitsune", 500.0), ("Karate", 612.0)])
+        rid, media = release([("Intro", 100.0), ("Kagenami", 500.0), ("Mizukumo", 612.0)])
         services.releases = [{"id": rid, "title": "The Show", "artist": "Artist"}]
         services.media[rid] = media
         video = file_video(starts=(0.0, 100.0, 600.0), titles=["Chapter 01", "My Name", None])
         outcome = autoname.identify("v", video, options(autoname.MUSICBRAINZ), settings,
                                     services, autoname.Budget(0))
-        assert [c["title"] for c in outcome.change.chapters] == ["Intro", "My Name", "Karate"]
+        assert [c["title"] for c in outcome.change.chapters] == ["Intro", "My Name", "Mizukumo"]
         assert outcome.change.origin is None, "a file's own chapters stay its own"
         assert video["chapters"][0]["title"] == "Chapter 01", "the video itself is untouched"
 
 
     def test_someone_elses_album_that_happens_to_fit_is_turned_down(self, services, settings):
-        # "Red Fox" by Dopedemand is 54:40; BABYMETAL's Red Fox Festival 53:49.
+        # "Grey Owl" by Quietfield is 54:40; VELVETINE's Grey Owl Festival 53:49.
         rid, media = release([("Everybody's Got to Be a Drummer", 3280.0)])
-        services.releases = [{"id": rid, "title": "Red Fox", "artist": "Dopedemand"}]
+        services.releases = [{"id": rid, "title": "Grey Owl", "artist": "Quietfield"}]
         services.media[rid] = media
         video = file_video(duration=3229.0)
-        video["path"] = "/lib/Babymetal - The Fox Festivals In Japan 2017/2. RED FOX.mkv"
+        video["path"] = "/lib/Velvetine - The Owl Festivals In Japan 2017/2. GREY OWL.mkv"
         outcome = autoname.identify("v", video, options(autoname.MUSICBRAINZ), settings,
                                     services, autoname.Budget(0), "/lib")
         assert outcome.change is None
@@ -196,7 +197,7 @@ class TestMusicBrainz:
         rid, media = release([("Intro", 100.0), ("Other", 500.0), ("Songs", 612.0)])
         services.releases = [{"id": rid, "title": "Another Show", "artist": "Artist"}]
         services.media[rid] = media
-        video = file_video(starts=(0.0, 100.0, 600.0), titles=["Megitsune", "Karate", None])
+        video = file_video(starts=(0.0, 100.0, 600.0), titles=["Kagenami", "Mizukumo", None])
         outcome = autoname.identify("v", video, options(autoname.MUSICBRAINZ), settings,
                                     services, autoname.Budget(0))
         assert outcome.change is None
@@ -215,7 +216,7 @@ class TestMusicBrainz:
     def test_one_release_names_one_video_a_run(self, settings):
         services = FakeServices()
         services.claimed = {}
-        rid, media = release([("Megitsune", 300.0), ("Karate", 912.0)])
+        rid, media = release([("Kagenami", 300.0), ("Mizukumo", 912.0)])
         services.releases = [{"id": rid, "title": "Show", "artist": "Artist"}]
         services.media[rid] = media
         first = file_video()
@@ -236,29 +237,30 @@ class TestMusicBrainzWithTheAI:
     def video(self):
         # Romanised folders: MusicBrainz has the artist in Japanese.
         video = file_video(duration=1212.0)
-        video["path"] = "/lib/Perfume/Budokan 2008/Concert.mkv"
+        video["path"] = "/lib/Marigold/Starhall 2008/Concert.mkv"
         return video
 
     def chose(self, rid, confidence="high"):
-        return ai_musicbrainz.Choice(rid, confidence, "the Budokan show")
+        return ai_musicbrainz.Choice(rid, confidence, "the Starhall show")
 
     def test_it_chooses_a_release_the_names_dont_mention(self, services, settings):
-        rid, media = release([("Polyrhythm", 600.0), ("Chocolate Disco", 612.0)])
-        services.releases = [{"id": rid, "title": "BUDOUKANん", "artist": "パフューム"}]
+        rid, media = release([("Clockwork Waltz", 600.0), ("Marmalade Disco", 612.0)])
+        services.releases = [{"id": rid, "title": "STARHAALん", "artist": "パフューム"}]
         services.media[rid] = media
         services.choice = self.chose(rid)
         outcome = autoname.identify("v", self.video(),
                                     options(autoname.MUSICBRAINZ, autoname.AI_LOOK), settings,
                                     services, autoname.Budget(6), "/lib")
-        assert [c["title"] for c in outcome.change.chapters] == ["Polyrhythm", "Chocolate Disco"]
+        assert [c["title"] for c in outcome.change.chapters] == [
+            "Clockwork Waltz", "Marmalade Disco"]
         assert outcome.change.release_id == rid
         assert ("choose", (rid,)) in services.calls
         assert outcome.ai_used == 1
-        assert "MusicBrainz: the AI chose “BUDOUKANん” - the Budokan show" in outcome.log
+        assert "MusicBrainz: the AI chose “STARHAALん” - the Starhall show" in outcome.log
 
     def test_without_it_such_a_release_isnt_even_fetched(self, services, settings):
-        rid, media = release([("Polyrhythm", 600.0), ("Chocolate Disco", 612.0)])
-        services.releases = [{"id": rid, "title": "BUDOUKANん", "artist": "パフューム"}]
+        rid, media = release([("Clockwork Waltz", 600.0), ("Marmalade Disco", 612.0)])
+        services.releases = [{"id": rid, "title": "STARHAALん", "artist": "パフューム"}]
         services.media[rid] = media
         outcome = autoname.identify("v", self.video(), options(autoname.MUSICBRAINZ), settings,
                                     services, autoname.Budget(6), "/lib")
@@ -266,11 +268,11 @@ class TestMusicBrainzWithTheAI:
         assert kinds(services) == ["search"]
 
     def test_it_searches_again_when_nothing_fits(self, services, settings):
-        rid, media = release([("Polyrhythm", 600.0), ("Chocolate Disco", 612.0)])
+        rid, media = release([("Clockwork Waltz", 600.0), ("Marmalade Disco", 612.0)])
         services.releases = []
-        better = 'release:"Budokan" AND artist:"Perfume"'
-        services.searches[better] = [{"id": rid, "title": "Live at Budokan",
-                                      "artist": "Perfume"}]
+        better = 'release:"Starhall" AND artist:"Marigold"'
+        services.searches[better] = [{"id": rid, "title": "Live at Starhall",
+                                      "artist": "Marigold"}]
         services.media[rid] = media
         services.queries = [better]
         outcome = autoname.identify("v", self.video(),
@@ -284,8 +286,8 @@ class TestMusicBrainzWithTheAI:
     def test_it_chooses_between_releases_that_all_add_up(self, services, settings):
         night1, media1 = release([("A", 600.0), ("B", 612.0)], rid="night1")
         night2, media2 = release([("A", 601.0), ("B", 609.0)], rid="night2")
-        services.releases = [{"id": night1, "title": "Budokan Day 1", "artist": "Perfume"},
-                             {"id": night2, "title": "Budokan Day 2", "artist": "Perfume"}]
+        services.releases = [{"id": night1, "title": "Starhall Day 1", "artist": "Marigold"},
+                             {"id": night2, "title": "Starhall Day 2", "artist": "Marigold"}]
         services.media.update({night1: media1, night2: media2})
         services.choice = self.chose(night2)
         outcome = autoname.identify("v", self.video(),
@@ -294,7 +296,7 @@ class TestMusicBrainzWithTheAI:
         assert outcome.change.release_id == "night2", "not the closest; the one it is"
 
     def test_when_it_says_none_fits_nothing_is_used(self, services, settings):
-        rid, media = release([("Polyrhythm", 600.0), ("Chocolate Disco", 612.0)])
+        rid, media = release([("Clockwork Waltz", 600.0), ("Marmalade Disco", 612.0)])
         services.releases = [{"id": rid, "title": "Some Album", "artist": "Someone"}]
         services.media[rid] = media
         outcome = autoname.identify("v", self.video(),
@@ -304,8 +306,8 @@ class TestMusicBrainzWithTheAI:
         assert kinds(services)[:4] == ["search", "media", "choose", "better_queries"]
 
     def test_a_guess_is_left_out_unattended(self, services, settings):
-        rid, media = release([("Polyrhythm", 600.0), ("Chocolate Disco", 612.0)])
-        services.releases = [{"id": rid, "title": "BUDOUKANん", "artist": "パフューム"}]
+        rid, media = release([("Clockwork Waltz", 600.0), ("Marmalade Disco", 612.0)])
+        services.releases = [{"id": rid, "title": "STARHAALん", "artist": "パフューム"}]
         services.media[rid] = media
         services.choice = self.chose(rid, "low")
         outcome = autoname.identify(
@@ -320,8 +322,8 @@ class TestMusicBrainzWithTheAI:
         assert guessed.change.release_id == rid
 
     def test_a_release_that_doesnt_add_up_isnt_offered(self, services, settings):
-        rid, media = release([("Polyrhythm", 600.0)])
-        services.releases = [{"id": rid, "title": "BUDOUKANん", "artist": "パフューム"}]
+        rid, media = release([("Clockwork Waltz", 600.0)])
+        services.releases = [{"id": rid, "title": "STARHAALん", "artist": "パフューム"}]
         services.media[rid] = media
         services.choice = self.chose(rid)
         outcome = autoname.identify("v", self.video(),
@@ -331,8 +333,8 @@ class TestMusicBrainzWithTheAI:
         assert "choose" not in kinds(services)
 
     def test_no_budget_left_means_the_rules_alone(self, services, settings):
-        rid, media = release([("Polyrhythm", 600.0), ("Chocolate Disco", 612.0)])
-        services.releases = [{"id": rid, "title": "BUDOUKANん", "artist": "パフューム"}]
+        rid, media = release([("Clockwork Waltz", 600.0), ("Marmalade Disco", 612.0)])
+        services.releases = [{"id": rid, "title": "STARHAALん", "artist": "パフューム"}]
         services.media[rid] = media
         autoname.identify("v", self.video(), options(autoname.MUSICBRAINZ, autoname.AI_LOOK),
                           settings, services, autoname.Budget(0), "/lib")
@@ -341,9 +343,9 @@ class TestMusicBrainzWithTheAI:
 
 class TestTheRightReleaseFirst:
     def test_with_one_the_names_recognise_the_rest_arent_fetched(self, services, settings):
-        right, media = release([("Arkadia", 600.0), ("Megitsune", 612.0)], rid="right")
+        right, media = release([("Wildmere", 600.0), ("Kagenami", 612.0)], rid="right")
         services.releases = [
-            {"id": "album", "title": "BABYMETAL", "artist": "BABYMETAL"},
+            {"id": "album", "title": "VELVETINE", "artist": "VELVETINE"},
             {"id": right, "title": "Show", "artist": "Artist"},
         ]
         services.media[right] = media
@@ -357,7 +359,7 @@ class TestTheRightReleaseFirst:
                                                                        settings):
         # An opening film inside the CD's first track: the lengths give the
         # song's name to the film, and the AI, seeing it, puts it right.
-        rid, media = release([("Arkadia", 645.0), ("Megitsune", 567.0)])
+        rid, media = release([("Wildmere", 645.0), ("Kagenami", 567.0)])
         services.releases = [{"id": rid, "title": "Show", "artist": "Artist"}]
         services.media[rid] = media
         video = file_video(starts=(0.0, 363.0, 645.0))
@@ -365,58 +367,58 @@ class TestTheRightReleaseFirst:
 
         def look(situation):
             seen["tracks"] = [t["title"] for t in situation.tracks]
-            chapters = named(situation.chapters, {0: "Intro to Arkadia", 1: "Arkadia"})
+            chapters = named(situation.chapters, {0: "Intro to Wildmere", 1: "Wildmere"})
             return result(chapters, [
-                ai_chapters.Row(1, 0.0, "Intro to Arkadia", None, "high", "", False),
-                ai_chapters.Row(2, 0.0, "Arkadia", None, "high", "", False)])
+                ai_chapters.Row(1, 0.0, "Intro to Wildmere", None, "high", "", False),
+                ai_chapters.Row(2, 0.0, "Wildmere", None, "high", "", False)])
 
         services.look_answer = look
         outcome = autoname.identify("v", video, options(autoname.MUSICBRAINZ, autoname.AI_LOOK),
                                     settings, services, autoname.Budget(6), "/lib")
-        assert seen["tracks"] == ["Arkadia", "Megitsune"]
+        assert seen["tracks"] == ["Wildmere", "Kagenami"]
         assert [c["title"] for c in outcome.change.chapters] == [
-            "Intro to Arkadia", "Arkadia", "Megitsune"]
+            "Intro to Wildmere", "Wildmere", "Kagenami"]
 
     def test_but_not_the_names_the_video_already_had(self, services, settings):
         video = file_video(starts=(0.0, 363.0), titles=["Mine", None])
 
         def look(situation):
-            chapters = named(situation.chapters, {0: "Theirs", 1: "Arkadia"})
+            chapters = named(situation.chapters, {0: "Theirs", 1: "Wildmere"})
             return result(chapters, [ai_chapters.Row(1, 0.0, "Theirs", None, "high", "", False),
-                                     ai_chapters.Row(2, 0.0, "Arkadia", None, "high", "", False)])
+                                     ai_chapters.Row(2, 0.0, "Wildmere", None, "high", "", False)])
 
         services.look_answer = look
         outcome = autoname.identify("v", video, options(autoname.AI_LOOK), settings,
                                     services, autoname.Budget(6), "/lib")
-        assert [c["title"] for c in outcome.change.chapters] == ["Mine", "Arkadia"]
+        assert [c["title"] for c in outcome.change.chapters] == ["Mine", "Wildmere"]
 
 
 class TestMatching:
     def test_the_artist_can_be_in_the_folders_or_the_name(self):
-        video = {"path": "/lib/Babymetal - Live/x.mkv", "display_name": "x"}
-        assert autoname.artist_matches({"artist": "BABYMETAL"}, video, "/lib")
-        assert not autoname.artist_matches({"artist": "Dopedemand"}, video, "/lib")
-        both = {"artist": "BABYMETAL & Electric Callboy"}
-        assert autoname.artist_matches(both, {"path": "/lib/Electric Callboy/y.mkv",
+        video = {"path": "/lib/Velvetine - Live/x.mkv", "display_name": "x"}
+        assert autoname.artist_matches({"artist": "VELVETINE"}, video, "/lib")
+        assert not autoname.artist_matches({"artist": "Quietfield"}, video, "/lib")
+        both = {"artist": "VELVETINE & Neon Orchard"}
+        assert autoname.artist_matches(both, {"path": "/lib/Neon Orchard/y.mkv",
                                               "display_name": "y"}, "/lib")
 
     def test_a_self_titled_album_isnt_a_concert(self):
-        video = {"path": "/lib/BABYMETAL/[2015.04.23] BABYMETAL Apocrypha The Black Mass.mkv",
-                 "display_name": "[2015.04.23] BABYMETAL Apocrypha The Black Mass"}
-        album = {"artist": "BABYMETAL", "title": "BABYMETAL"}
+        video = {"path": "/lib/VELVETINE/[2015.04.23] VELVETINE Vesper The Long Night.mkv",
+                 "display_name": "[2015.04.23] VELVETINE Vesper The Long Night"}
+        album = {"artist": "VELVETINE", "title": "VELVETINE"}
         assert not autoname.title_matches(album, video, "/lib")
-        wembley = {"path": "/lib/BABYMETAL/[2016.11.23] LIVE AT WEMBLEY", "display_name": "x"}
-        assert autoname.title_matches({"artist": "BABYMETAL", "title": "LIVE AT WEMBLEY"},
-                                      wembley, "/lib")
-        budokan = {"path": "/lib/BABYMETAL/10-BABYMETAL-BUDOKAN_THE-ONE-EDITION/2. D.mkv",
-                   "display_name": "2. Doomsday III, IV"}
-        assert autoname.title_matches({"artist": "BABYMETAL", "title": "10 BABYMETAL BUDOKAN"},
-                                      budokan, "/lib")
+        ashgrove = {"path": "/lib/VELVETINE/[2016.11.23] LIVE AT ASHGROVE", "display_name": "x"}
+        assert autoname.title_matches({"artist": "VELVETINE", "title": "LIVE AT ASHGROVE"},
+                                      ashgrove, "/lib")
+        starhall = {"path": "/lib/VELVETINE/10-VELVETINE-STARHALL_THE-ANCHOR-EDITION/2. D.mkv",
+                   "display_name": "2. Moonfall III, IV"}
+        assert autoname.title_matches({"artist": "VELVETINE", "title": "10 VELVETINE STARHALL"},
+                                      starhall, "/lib")
 
     def test_names_agree_loosely(self):
-        tracks = [{"title": "Gimme Chocolate!!"}, {"title": "Doki Doki☆Morning"},
-                  {"title": "Road of Resistance"}]
-        chapters = [{"title": "gimme chocolate"}, {"title": "Doki Doki Morning"},
+        tracks = [{"title": "Pass Me Honey!!"}, {"title": "Tsuki Tsuki☆Evening"},
+                  {"title": "Path of Embers"}]
+        chapters = [{"title": "pass me honey"}, {"title": "Tsuki Tsuki Morning"},
                     {"title": "Chapter 03"}]
         assert autoname.agrees_with_names(tracks, chapters)
         assert not autoname.agrees_with_names(
@@ -427,31 +429,31 @@ class TestMatching:
 
 
 class TestASingleSong:
-    def clip(self, title="BABYMETAL - Headbanger!! (Live at Metrock)", duration=268.0):
+    def clip(self, title="VELVETINE - Overdriver!! (Live at Metrock)", duration=268.0):
         video = file_video(duration=duration, titles=[title])
         video["chapters"][0]["source"] = naming.FILENAME_SOURCE
-        video["path"] = "/lib/BABYMETAL/clip.mp4"
+        video["path"] = "/lib/VELVETINE/clip.mp4"
         return video
 
     def test_a_recording_confirms_and_tidies_the_name(self, services, settings):
         services.recordings = [
-            {"id": "a", "title": "Headbanger!!", "artist": "BABYMETAL", "length": 250.0},
-            {"id": "b", "title": "Head", "artist": "BABYMETAL", "length": 260.0},
-            {"id": "c", "title": "Headbanger!!", "artist": "Someone Else", "length": 268.0},
+            {"id": "a", "title": "Overdriver!!", "artist": "VELVETINE", "length": 250.0},
+            {"id": "b", "title": "Head", "artist": "VELVETINE", "length": 260.0},
+            {"id": "c", "title": "Overdriver!!", "artist": "Someone Else", "length": 268.0},
         ]
         outcome = autoname.identify("v", self.clip(), options(autoname.MUSICBRAINZ), settings,
                                     services, autoname.Budget(0), "/lib")
         assert outcome.before.state == naming.UNVERIFIED
         assert outcome.after.state == naming.SINGLE
-        assert outcome.change.chapters[0]["title"] == "Headbanger!!"
+        assert outcome.change.chapters[0]["title"] == "Overdriver!!"
         assert outcome.change.chapters[0]["source"] == "musicbrainz"
-        assert outcome.log == ["MusicBrainz: it's “Headbanger!!” by BABYMETAL"]
-        assert ("recordings", "BABYMETAL - Headbanger!! (Live at Metrock)") in services.calls
+        assert outcome.log == ["MusicBrainz: it's “Overdriver!!” by VELVETINE"]
+        assert ("recordings", "VELVETINE - Overdriver!! (Live at Metrock)") in services.calls
 
     def test_a_recording_of_another_length_or_title_isnt_it(self, services, settings):
         services.recordings = [
-            {"id": "a", "title": "Headbanger!!", "artist": "BABYMETAL", "length": 900.0},
-            {"id": "b", "title": "Megitsune", "artist": "BABYMETAL", "length": 268.0},
+            {"id": "a", "title": "Overdriver!!", "artist": "VELVETINE", "length": 900.0},
+            {"id": "b", "title": "Kagenami", "artist": "VELVETINE", "length": 268.0},
         ]
         outcome = autoname.identify("v", self.clip(), options(autoname.MUSICBRAINZ), settings,
                                     services, autoname.Budget(0), "/lib")
@@ -459,12 +461,12 @@ class TestASingleSong:
 
     def test_the_ai_can_name_it_over_the_files_name(self, services, settings):
         services.look_answer = lambda s: result(
-            named(s.chapters, {0: "Headbanger!!"}),
-            [ai_chapters.Row(1, 0.0, "Headbanger!!", None, "high", "", False)],
+            named(s.chapters, {0: "Overdriver!!"}),
+            [ai_chapters.Row(1, 0.0, "Overdriver!!", None, "high", "", False)],
         )
         outcome = autoname.identify("v", self.clip(), options(autoname.AI_LOOK), settings,
                                     services, autoname.Budget(3), "/lib")
-        assert outcome.change.chapters[0]["title"] == "Headbanger!!"
+        assert outcome.change.chapters[0]["title"] == "Overdriver!!"
         assert outcome.after.state == naming.SINGLE
 
     def test_they_can_be_left_out_of_a_run(self):
@@ -490,7 +492,7 @@ class TestAudio:
         assert outcome.change is None and services.calls == []
 
     def test_but_musicbrainz_lengths_may_replace_an_unnamed_estimate(self, services, settings):
-        rid, media = release([("Megitsune", 300.0), ("Karate", 912.0)])
+        rid, media = release([("Kagenami", 300.0), ("Mizukumo", 912.0)])
         services.releases = [{"id": rid, "title": "The Show", "artist": "Artist"}]
         services.media[rid] = media
         video = file_video(starts=(0.0, 580.0), origin=library.ORIGIN_ESTIMATED)
@@ -511,11 +513,11 @@ class TestTheAI:
         return menu_chapters.DiscMenu(buttons=[menu_chapters.ChapterButton(1, 0, None)])
 
     def menu_answer(self, video):
-        chapters = named(video["chapters"], {0: "Opening", 1: "Megitsune"})
+        chapters = named(video["chapters"], {0: "Opening", 1: "Kagenami"})
         chapters[1]["source"] = "menu"
         return result(chapters, [
             ai_chapters.Row(1, 0.0, "Opening", None, "low", "not on the menu", False),
-            ai_chapters.Row(2, 300.0, "Megitsune", None, "high", menu_chapters.MENU_NOTE, False),
+            ai_chapters.Row(2, 300.0, "Kagenami", None, "high", menu_chapters.MENU_NOTE, False),
         ])
 
     def test_a_blu_ray_is_named_from_its_menu_but_guesses_are_left_out(self, services,
@@ -525,7 +527,7 @@ class TestTheAI:
         services.menu_answer = self.menu_answer(video)
         budget = autoname.Budget(5)
         outcome = autoname.identify("v", video, options(autoname.MENU), settings, services, budget)
-        assert [c["title"] for c in outcome.change.chapters] == [None, "Megitsune"]
+        assert [c["title"] for c in outcome.change.chapters] == [None, "Kagenami"]
         assert outcome.change.chapters[1]["source"] == "menu"
         assert (budget.used, outcome.ai_used) == (1, 1)
 
@@ -535,7 +537,7 @@ class TestTheAI:
         services.menu_answer = self.menu_answer(video)
         outcome = autoname.identify("v", video, options(autoname.MENU, only_sure=False),
                                     settings, services, autoname.Budget(5))
-        assert [c["title"] for c in outcome.change.chapters] == ["Opening", "Megitsune"]
+        assert [c["title"] for c in outcome.change.chapters] == ["Opening", "Kagenami"]
 
     def test_no_menu_costs_nothing(self, services, settings):
         services.menu = menu_chapters.MenuError("This disc's menus are written in Java")
@@ -563,14 +565,14 @@ class TestTheAI:
     def test_looking_names_chapters_it_is_sure_of(self, services, settings):
         video = file_video(starts=(0.0, 300.0, 600.0))
         services.look_answer = lambda s: result(
-            named(s.chapters, {0: "Opening", 1: "Megitsune", 2: "Karate"}),
+            named(s.chapters, {0: "Opening", 1: "Kagenami", 2: "Mizukumo"}),
             [ai_chapters.Row(1, 0.0, "Opening", None, "high", "", False),
-             ai_chapters.Row(2, 300.0, "Megitsune", None, "medium", "", False),
-             ai_chapters.Row(3, 600.0, "Karate", None, "low", "", False)],
+             ai_chapters.Row(2, 300.0, "Kagenami", None, "medium", "", False),
+             ai_chapters.Row(3, 600.0, "Mizukumo", None, "low", "", False)],
         )
         outcome = autoname.identify("v", video, options(autoname.AI_LOOK), settings, services,
                                     autoname.Budget(5))
-        assert [c["title"] for c in outcome.change.chapters] == ["Opening", "Megitsune", None]
+        assert [c["title"] for c in outcome.change.chapters] == ["Opening", "Kagenami", None]
         assert outcome.log == ["AI: named 2 chapter(s), left 1 it was guessing at"]
 
     def test_estimated_chapters_are_placed_with_the_audio(self, services, settings):
@@ -601,12 +603,12 @@ class TestTheAI:
         assert services.calls == [] and "needs splitting first" in outcome.log[0]
 
     def test_foreign_titles_are_translated_keeping_the_original(self, services, settings):
-        video = file_video(starts=(0.0, 300.0), titles=["メギツネ", "Doki Doki в"])
-        services.translations = {"メギツネ": "Megitsune", "Doki Doki в": "Doki Doki☆Morning"}
+        video = file_video(starts=(0.0, 300.0), titles=["カゲナミ", "Tsuki Tsuki в"])
+        services.translations = {"カゲナミ": "Kagenami", "Tsuki Tsuki в": "Tsuki Tsuki☆Evening"}
         outcome = autoname.identify("v", video, options(autoname.TRANSLATE), settings, services,
                                     autoname.Budget(5))
         assert [(c["title"], c.get("original_title")) for c in outcome.change.chapters] == [
-            ("Megitsune", "メギツネ"), ("Doki Doki☆Morning", "Doki Doki в"),
+            ("Kagenami", "カゲナミ"), ("Tsuki Tsuki☆Evening", "Tsuki Tsuki в"),
         ]
 
 
@@ -614,22 +616,22 @@ class TestTheMenuPutsThisRunRight:
     def test_the_menu_replaces_this_runs_guesses_but_never_what_was_there(self, services,
                                                                           settings):
         # MusicBrainz first (last resort): its first song lands on the intro.
-        rid, media = release([("BABYMETAL DEATH", 450.0), ("Gimmie Chocolate", 450.0),
-                              ("Karate", 312.0)])
+        rid, media = release([("VELVETINE DEATH", 450.0), ("Pass Mee Honey", 450.0),
+                              ("Mizukumo", 312.0)])
         services.releases = [{"id": rid, "title": "Show", "artist": "Artist"}]
         services.media[rid] = media
         video = file_video(starts=(0.0, 126.0, 450.0, 900.0), duration=1212.0,
                            titles=[None, None, None, "Kept"], kind="bluray")
         services.menu = menu_chapters.DiscMenu()
         chapters = named(video["chapters"],
-                         {1: "BABYMETAL DEATH", 2: "Gimme Chocolate!!", 3: "KARATE"}, "menu")
+                         {1: "VELVETINE DEATH", 2: "Pass Me Honey!!", 3: "MIZUKUMO"}, "menu")
         chapters[0].update(title="Opening", source="ai")
         services.menu_answer = result(chapters, [
             ai_chapters.Row(1, 0.0, "Opening", None, "high", "not on the menu", False)])
         outcome = autoname.identify("v", video, options(autoname.MUSICBRAINZ, autoname.MENU),
                                     settings, services, autoname.Budget(5))
         assert [c["title"] for c in outcome.change.chapters] == [
-            "Opening", "BABYMETAL DEATH", "Gimme Chocolate!!", "Kept",
+            "Opening", "VELVETINE DEATH", "Pass Me Honey!!", "Kept",
         ]
         assert [c["source"] for c in outcome.change.chapters][:3] == ["ai", "menu", "menu"]
 
@@ -725,24 +727,24 @@ class TestUndo:
         assert autoname.undo(store.default_library(str(tmp_path))) == []
 
 
-FORTH = ("20260419 2100 [初]BABYMETAL WORLD TOUR 2025-2026 SPECIAL ARENA SHOW IN JAPAN "
-         "LEGEND - METAL FORTH")
-MM = {"id": "mm", "title": "BABYMETAL WORLD TOUR 2023-2024 LEGEND-MM", "artist": "BABYMETAL",
+FORTH = ("20260419 2100 [初]VELVETINE WORLD TOUR 2025-2026 SPECIAL ARENA SHOW IN JAPAN "
+         "CHRONICLE - IRON TIDE")
+MM = {"id": "mm", "title": "VELVETINE WORLD TOUR 2023-2024 CHRONICLE-NN", "artist": "VELVETINE",
       "date": "2024-07-11"}
-MM_SONGS = ["BABYMETAL DEATH", "Megitsune", "DA DA DANCE", "Metali!!", "Gimme Chocolate!!",
-            "Headbangeeeeerrrrr!!!!!", "Road of Resistance"]
-FORTH_SONGS = ["METAL FORTH", "from me to u", "RATATATA", "Song 3", "Kon! Kon!", "METALI!!",
-               "Road of Resistance"]
+MM_SONGS = ["VELVETINE DEATH", "Kagenami", "BA BA BOUNCE", "Glimmer!!", "Pass Me Honey!!",
+            "Overdriiiiiiveeee!!!!!", "Path of Embers"]
+FORTH_SONGS = ["IRON TIDE", "from you to me", "TAKATAKA", "Song 3", "Pon! Pon!", "GLIMMER!!",
+               "Path of Embers"]
 
 
 def broadcast(duration=2100.0):
     video = file_video(duration=duration)
-    video.update(display_name=FORTH, path=f"/lib/BABYMETAL/{FORTH}.ts")
+    video.update(display_name=FORTH, path=f"/lib/VELVETINE/{FORTH}.ts")
     return video
 
 
 class TestAnEarlierShowThatHappensToFit:
-    """A broadcast of LEGEND - METAL FORTH (2026), and LEGEND - MM (2024)
+    """A broadcast of CHRONICLE - IRON TIDE (2026), and CHRONICLE - NN (2024)
     whose first two discs add up to it within 20 seconds."""
 
     def mm(self, services):
@@ -769,8 +771,8 @@ class TestAnEarlierShowThatHappensToFit:
         services.look_answer = lambda situation: ai_chapters.Result(
             situation.mode, [dict(c) for c in situation.chapters],
             [ai_chapters.Row(1, 0.0, None, None, "low", "can't tell", False,
-                             seen="the WOWOW logo")],
-            "BABYMETAL at Saitama", "check the end", 2, "m", ["METAL FORTH"])
+                             seen="the CHANNEL NINE logo")],
+            "VELVETINE at Brightwater", "check the end", 2, "m", ["IRON TIDE"])
         video = broadcast()
         video["chapters"] = file_video(starts=(0.0, 300.0))["chapters"]
         outcome = autoname.identify("v", video,
@@ -780,41 +782,41 @@ class TestAnEarlierShowThatHappensToFit:
         assert "— MusicBrainz" in report and "— The AI looks at the video" in report
         assert "it came out before the years the file's name mentions" in report
         assert "adds up: 7 tracks" in report
-        assert "The AI was asked which of “BABYMETAL WORLD TOUR 2023-2024 LEGEND-MM”" in report
-        assert "The AI says the video is: BABYMETAL at Saitama" in report
-        assert "seen: the WOWOW logo" in report and "note: can't tell" in report
+        assert "The AI was asked which of “VELVETINE WORLD TOUR 2023-2024 CHRONICLE-NN”" in report
+        assert "The AI says the video is: VELVETINE at Brightwater" in report
+        assert "seen: the CHANNEL NINE logo" in report and "note: can't tell" in report
         assert "AI requests made: 3" in report, "the choice, a better search, the look"
 
     def test_a_file_named_for_when_its_disc_came_out_still_matches(self):
-        video = {"path": "/lib/BABYMETAL/x.mkv",
-                 "display_name": "BABYMETAL WORLD TOUR 2023 - 2024 LEGEND - MM (2024) [BDMV]"}
+        video = {"path": "/lib/VELVETINE/x.mkv",
+                 "display_name": "VELVETINE WORLD TOUR 2023 - 2024 CHRONICLE - NN (2024) [BDMV]"}
         assert not autoname.predates(MM, video, "/lib")
-        tour = dict(MM, title="LIVE AT WEMBLEY", date="2017-04-05")
-        assert not autoname.predates(tour, {"path": "/lib/[2016.04.02] Wembley.mkv",
+        tour = dict(MM, title="LIVE AT ASHGROVE", date="2017-04-05")
+        assert not autoname.predates(tour, {"path": "/lib/[2016.04.02] Ashgrove.mkv",
                                             "display_name": "x"}, "/lib")
-        assert not autoname.predates(MM, {"path": "/lib/Budokan 1920x1080.mkv",
+        assert not autoname.predates(MM, {"path": "/lib/Starhall 1920x1080.mkv",
                                           "display_name": "x"}, "/lib")
 
 
 class TestHints:
     def test_what_its_known_as_is_searched_first(self, services, settings):
         rid, media = release([(t, 300.0) for t in FORTH_SONGS], "forth")
-        known = "BABYMETAL LEGEND - METAL FORTH"
+        known = "VELVETINE CHRONICLE - IRON TIDE"
         services.searches[utils.search_words(known)] = [
-            {"id": rid, "title": "LEGEND - METAL FORTH", "artist": "BABYMETAL",
+            {"id": rid, "title": "CHRONICLE - IRON TIDE", "artist": "VELVETINE",
              "date": "2026-09-01"}]
         services.media[rid] = media
         outcome = autoname.identify("v", broadcast(), options(autoname.MUSICBRAINZ), settings,
                                     services, autoname.Budget(0), "/lib",
                                     hints=autoname.Hints(known_as=known))
-        assert services.calls[0] == ("search", "BABYMETAL LEGEND METAL FORTH")
+        assert services.calls[0] == ("search", "VELVETINE CHRONICLE IRON TIDE")
         assert [c["title"] for c in outcome.change.chapters] == FORTH_SONGS
 
     def test_a_release_without_that_many_songs_is_turned_down(self, services, settings):
         rid, media = release([("Intro", 100.0), ("A", 1000.0), ("B", 1000.0)])
-        services.releases = [{"id": rid, "title": "BABYMETAL LEGEND", "artist": "BABYMETAL"}]
+        services.releases = [{"id": rid, "title": "VELVETINE CHRONICLE", "artist": "VELVETINE"}]
         services.media[rid] = media
-        video = dict(broadcast(), display_name="BABYMETAL LEGEND")
+        video = dict(broadcast(), display_name="VELVETINE CHRONICLE")
         hints = autoname.Hints(songs=2)
         outcome = autoname.identify("v", video, options(autoname.MUSICBRAINZ), settings,
                                     services, autoname.Budget(0), "/lib", hints=hints)
@@ -827,7 +829,7 @@ class TestHints:
         assert "has 3 tracks, not the 15 songs this video has" in outcome.log[0]
 
     def test_a_release_without_the_setlists_songs_is_turned_down(self, services, settings):
-        services.releases = [dict(MM, title="LEGEND - MM", date="")]  # nothing dates it
+        services.releases = [dict(MM, title="CHRONICLE - NN", date="")]  # nothing dates it
         services.media["mm"] = release([(t, 300.0) for t in MM_SONGS], "mm")[1]
         hints = autoname.Hints(setlist=[{"title": t, "length": None} for t in FORTH_SONGS])
         outcome = autoname.identify("v", broadcast(), options(autoname.MUSICBRAINZ), settings,
@@ -866,13 +868,13 @@ class TestHints:
             return result([dict(c) for c in situation.chapters], [])
 
         services.look_answer = look
-        hints = autoname.Hints(known_as="LEGEND - METAL FORTH",
+        hints = autoname.Hints(known_as="CHRONICLE - IRON TIDE",
                                setlist=[{"title": "A", "length": None},
                                         {"title": "B", "length": None}])
         autoname.identify("v", video, options(autoname.AI_LOOK), settings, services,
                           autoname.Budget(5), hints=hints)
         assert [t["title"] for t in seen["tracks"]] == ["A", "B"] and seen["source"] == "hint"
-        assert "known as “LEGEND - METAL FORTH”" in seen["said"]
+        assert "known as “CHRONICLE - IRON TIDE”" in seen["said"]
         assert "2 songs" in seen["said"] and "A; B" in seen["said"]
 
     def test_a_setlist_names_one_chapter_per_song_when_nothing_else_does(self, services,
@@ -888,11 +890,11 @@ class TestHints:
                                  autoname.Budget(0), hints=hints).change is None
 
     def test_names_out_of_the_setlists_order_are_left_off(self, services, settings):
-        setlist = ["METAL FORTH", "White Flame -Byakuen-", "BABYMETAL DEATH",
-                   "Headbangeeeeerrrrr!!!!!"]
-        # Headbanger too early, and BABYMETAL DEATH twice.
-        titles = ["METAL FORTH", "Headbangeeeeerrrrr!!!!!", "White Flame -Byakuen-",
-                  "BABYMETAL DEATH", "BABYMETAL DEATH (cont.)", "Headbangeeeeerrrrr!!!!!"]
+        setlist = ["IRON TIDE", "Grey Ember -Haiiro-", "VELVETINE DEATH",
+                   "Overdriiiiiiveeee!!!!!"]
+        # Overdriver too early, and VELVETINE DEATH twice.
+        titles = ["IRON TIDE", "Overdriiiiiiveeee!!!!!", "Grey Ember -Haiiro-",
+                  "VELVETINE DEATH", "VELVETINE DEATH (cont.)", "Overdriiiiiiveeee!!!!!"]
         assert autoname.out_of_order([{"title": t} for t in titles], setlist) == [1, 4]
         video = file_video(starts=tuple(300.0 * i for i in range(6)), duration=1800.0)
         services.look_answer = lambda situation: result(
@@ -903,7 +905,7 @@ class TestHints:
         outcome = autoname.identify("v", video, options(autoname.AI_LOOK), settings, services,
                                     autoname.Budget(5), hints=hints)
         assert [c["title"] for c in outcome.change.chapters] == [
-            "METAL FORTH", None, "White Flame -Byakuen-", "BABYMETAL DEATH", None,
-            "Headbangeeeeerrrrr!!!!!"]
-        assert "out of the setlist's order or a repeat: 2. Headbangeeeeerrrrr!!!!!" in (
+            "IRON TIDE", None, "Grey Ember -Haiiro-", "VELVETINE DEATH", None,
+            "Overdriiiiiiveeee!!!!!"]
+        assert "out of the setlist's order or a repeat: 2. Overdriiiiiiveeee!!!!!" in (
             outcome.report_text())

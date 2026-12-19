@@ -56,10 +56,10 @@ class TestSeveralAtOnce:
         window.show_libraries(roots)
         festival = store.make_video_id("file", f"{roots[1]}/Festivals.mkv")
         window.open_video(festival)
-        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Megitsune", True))
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Kagenami", True))
         window.rename_chapter(0)
         stored = store.load_library_for_root(roots[1])
-        assert stored["videos"][festival]["chapters"][0]["title"] == "Megitsune"
+        assert stored["videos"][festival]["chapters"][0]["title"] == "Kagenami"
         assert festival not in store.load_library_for_root(roots[0])["videos"]
 
     def test_a_librarys_lock_holds_only_for_its_own_videos(self, two):

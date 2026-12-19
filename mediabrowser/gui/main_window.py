@@ -851,8 +851,8 @@ class MainWindow(QMainWindow):
         translate_action = QAction("Romanise Titles with AI…", self)
         translate_action.setToolTip(
             "Give this video's chapter titles as the songs are officially known in "
-            "English-language releases - usually romanised (Iine!), never translated "
-            "(not \"So Good\"). The originals are kept for searching. One AI request as "
+            "English-language releases - usually romanised (Kirakumo!), never translated "
+            "(not \"Glitter Cloud\"). The originals are kept for searching. One AI request as "
             "soon as it opens - a fraction of a cent."
         )
         translate_action.triggered.connect(self.translate_titles)

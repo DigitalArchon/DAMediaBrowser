@@ -43,14 +43,14 @@ class TestPressing:
         assert hdmv.press(button(1, [bd.link_mark(4)]), None, playlist=2) == hdmv.Target(2, mark=4)
 
     def test_a_pop_up_computes_the_mark_from_the_button(self):
-        # Wembley's pop-up: GPR25 = (button - 1) / 2 + 1, then LinkMK GPR25.
+        # Ashgrove's pop-up: GPR25 = (button - 1) / 2 + 1, then LinkMK GPR25.
         commands = [bd.move(25, bd.PSR(10), imm=False), bd.sub(25, 1),
                     bd.command(2, 0, set_op=6, dst=25, src=2, imm_src=True), bd.add(25, 1),
                     bd.link_mark(25, imm=False)]
         assert hdmv.press(button(7, commands), None, playlist=1) == hdmv.Target(1, mark=4)
 
     def test_through_a_title_to_its_movie_object(self):
-        # Wembley's scene menu: GPR5 = button + 2; JumpTitle 1; the title's
+        # Ashgrove's scene menu: GPR5 = button + 2; JumpTitle 1; the title's
         # object plays playlist 1 at mark GPR5.
         nav = navigation(
             [0], [[bd.move(25, 5, imm=False), bd.play_pl_at_mark(1, 25, imm_mark=False)]]

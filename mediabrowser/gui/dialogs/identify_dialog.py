@@ -77,7 +77,7 @@ METHOD_TEXT = {
     autoname.TRANSLATE: (
         "Romanise titles (AI)",
         "Sends the AI the titles. Japanese and other titles as the songs are known in "
-        "English-language releases - romanised (Iine!, not \"So Good\") or the "
+        "English-language releases - romanised (Kirakumo!, not \"Glitter Cloud\") or the "
         "official English title - the original kept for searching. A fraction of a cent.",
     ),
 }

@@ -15,14 +15,14 @@ XML = """<?xml version="1.0" encoding="UTF-8"?>
         <title>Night One</title>
         <format>CD</format>
         <track-list count="2">
-          <track><length>606000</length><recording><title>In The Name Of</title></recording></track>
-          <track><title>Distortion</title><recording><title>x</title><length>253000</length></recording></track>
+          <track><length>606000</length><recording><title>Lit Alike</title></recording></track>
+          <track><title>Fracture</title><recording><title>x</title><length>253000</length></recording></track>
         </track-list>
       </medium>
       <medium>
         <format>Blu-ray</format>
         <track-list count="1">
-          <track><recording><title>In The Name Of</title></recording></track>
+          <track><recording><title>Lit Alike</title></recording></track>
         </track-list>
       </medium>
     </medium-list>
@@ -37,8 +37,8 @@ def test_xml_media_keep_their_discs_apart():
         ("CD", "Night One", 2), ("Blu-ray", "", 1)
     ]
     assert media[0]["tracks"] == [
-        {"title": "In The Name Of", "length": 606.0},
-        {"title": "Distortion", "length": 253.0},
+        {"title": "Lit Alike", "length": 606.0},
+        {"title": "Fracture", "length": 253.0},
     ]
     assert media[1]["tracks"][0]["length"] is None
 
@@ -46,11 +46,11 @@ def test_xml_media_keep_their_discs_apart():
 def test_json_media_read_the_same_way():
     data = {"media": [{
         "title": "Night One", "format": "CD",
-        "tracks": [{"title": "Megitsune", "length": 401000, "recording": {}}],
+        "tracks": [{"title": "Kagenami", "length": 401000, "recording": {}}],
     }]}
     assert musicbrainz.media_from_release(data) == [{
         "title": "Night One", "format": "CD",
-        "tracks": [{"title": "Megitsune", "length": 401.0}],
+        "tracks": [{"title": "Kagenami", "length": 401.0}],
     }]
 
 
@@ -68,8 +68,8 @@ class TestBusy:
         from mediabrowser.core import musicbrainz
 
         answers = [urllib.error.HTTPError("u", 503, "busy", {}, io.BytesIO(b"")),
-                   b'{"recordings": [{"id": "x", "title": "Karate", "length": 250000,'
-                   b' "artist-credit": [{"name": "BABYMETAL"}]}]}']
+                   b'{"recordings": [{"id": "x", "title": "Mizukumo", "length": 250000,'
+                   b' "artist-credit": [{"name": "VELVETINE"}]}]}']
 
         class Response(io.BytesIO):
             def __enter__(self):
@@ -87,8 +87,8 @@ class TestBusy:
         monkeypatch.setattr(musicbrainz.urllib.request, "urlopen", urlopen)
         monkeypatch.setattr(musicbrainz.time, "sleep", lambda s: None)
         monkeypatch.setattr(musicbrainz, "_last_request_time", 0.0)
-        assert musicbrainz.search_recordings("karate", fmt="json") == [
-            {"id": "x", "title": "Karate", "artist": "BABYMETAL", "length": 250.0}
+        assert musicbrainz.search_recordings("mizukumo", fmt="json") == [
+            {"id": "x", "title": "Mizukumo", "artist": "VELVETINE", "length": 250.0}
         ]
 
 

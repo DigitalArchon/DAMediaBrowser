@@ -157,41 +157,41 @@ class TestAnchorsAreChosenAsAWhole:
     def test_the_other_night_of_a_two_night_release_is_left_unused(self):
         # A real disc: night 1 of a two-night release, whose MusicBrainz entry
         # lists both nights' audio discs and then both nights' video discs
-        # (mostly without durations). Chapter 18 fits night 1's Headbanger and
-        # night 2's opener equally well; order says it's Headbanger.
+        # (mostly without durations). Chapter 18 fits night 1's Overdriver and
+        # night 2's opener equally well; order says it's Overdriver.
         disc = chapters_of(
             108.2, 297.8, 360.9, 262.7, 199.0, 146.3, 214.6, 251.9, 197.1, 321.0,
             410.8, 97.3, 333.3, 255.3, 245.0, 542.5, 117.7, 407.3, 536.3, 90.5,
         )
         night_1 = [
-            ("BABYMETAL DEATH", 404.133), ("Megitsune", 361.373),
-            ("DA DA DANCE", 262.693), ("Shanti Shanti Shanti", 198.786),
-            ("Kagerou", 361.053), ("MAYA", 251.8), ("BxMxC", 197.133),
-            ("Syncopation", 321.106), ("Monochrome", 413.92), ("Metali!!", 431.0),
-            ("Gimme Chocolate!!", 254.813), ("Doki Doki ☆ Morning", 244.653),
-            ("THE ONE", 659.64), ("Headbangeeeeerrrrr!!!!!", 407.96),
-            ("Road of Resistance", 613.946),
+            ("VELVETINE DEATH", 404.133), ("Kagenami", 361.373),
+            ("BA BA BOUNCE", 262.693), ("Rondo Rondo Rondo", 198.786),
+            ("Yuukasumi", 361.053), ("NOVA", 251.8), ("TxRxN", 197.133),
+            ("Offbeat", 321.106), ("Sepiatone", 413.92), ("Glimmer!!", 431.0),
+            ("Pass Me Honey!!", 254.813), ("Tsuki Tsuki ☆ Evening", 244.653),
+            ("THE ANCHOR", 659.64), ("Overdriiiiiiveeee!!!!!", 407.96),
+            ("Path of Embers", 613.946),
         ]
         night_2 = [
-            ("BABYMETAL DEATH", 407.866), ("Distortion", 302.36),
-            ("PA PA YA!!", 239.826), ("Elevator Girl", 194.28), ("YAVA!", 377.693),
-            ("Believing", 260.426), ("Brand New Day", 289.44), ("Starlight", 279.8),
-            ("KARATE", 385.306), ("Metali!!", 429.68), ("Gimme Chocolate!!", 254.093),
-            ("Doki Doki ☆ Morning", 246.266), ("THE ONE", 570.933),
-            ("Meta Taro", 477.506), ("Arkadia", 564.52),
+            ("VELVETINE DEATH", 407.866), ("Fracture", 302.36),
+            ("LA LA LU!!", 239.826), ("Escalator Boy", 194.28), ("ZUVA!", 377.693),
+            ("Unfolding", 260.426), ("Second Spring Day", 289.44), ("Moonrise", 279.8),
+            ("MIZUKUMO", 385.306), ("Glimmer!!", 429.68), ("Pass Me Honey!!", 254.093),
+            ("Tsuki Tsuki ☆ Evening", 246.266), ("THE ANCHOR", 570.933),
+            ("Neo Kiro", 477.506), ("Wildmere", 564.52),
         ]
         video_discs = [(title, None) for title, _ in night_1 + night_2]
         result = proposal.build(disc, tracks(*night_1, *night_2, *video_discs))
 
         mapped = dict(result.mapping())
-        assert mapped[1] == "BABYMETAL DEATH"
-        assert mapped[2] == "Megitsune"
-        assert mapped[3] == "DA DA DANCE"
-        assert mapped[10] == "Monochrome"
-        assert mapped[12] == "Metali!!"
-        assert mapped[15] == "THE ONE"
-        assert mapped[17] == "Headbangeeeeerrrrr!!!!!"
-        assert mapped[18] == "Road of Resistance"
+        assert mapped[1] == "VELVETINE DEATH"
+        assert mapped[2] == "Kagenami"
+        assert mapped[3] == "BA BA BOUNCE"
+        assert mapped[10] == "Sepiatone"
+        assert mapped[12] == "Glimmer!!"
+        assert mapped[15] == "THE ANCHOR"
+        assert mapped[17] == "Overdriiiiiiveeee!!!!!"
+        assert mapped[18] == "Path of Embers"
         # Intro, interlude, encore break and outro stay unnamed.
         assert {0, 11, 16, 19}.isdisjoint(mapped)
 
@@ -201,16 +201,16 @@ def chapters_at(starts, end):
     return chapters(*zip(starts, list(starts[1:]) + [end], strict=True))
 
 
-# Doomsday III & IV: the box set's two CDs for that show, which together are
+# Moonfall III & IV: the box set's two CDs for that show, which together are
 # the whole video (5230s against 5222s), and the chapters Detect Chapters
 # estimated from the video's audio - boundaries up to half a minute out, and
 # some songs split in two or three.
-DOOMSDAY_III_IV = [
-    ("In The Name Of", 697.0), ("Distortion", 254.0), ("Pa Pa Ya!!", 271.0),
-    ("Gimme Chocolate!!", 257.0), ("Doki Doki ☆ Morning", 233.0), ("Syncopation", 320.0),
-    ("Megitsune", 416.0), ("Karate", 310.0), ("From Dusk Till Dawn", 285.0),
-    ("Headbangeeeeerrrrr!!!!!", 368.0), ("Road Of Resistance", 469.0), ("The One", 581.0),
-    ("Ijime, Dame, Zettai", 761.0),
+MOONFALL_III_IV = [
+    ("By The Light Of", 697.0), ("Fracture", 254.0), ("La La Lu!!", 271.0),
+    ("Pass Me Honey!!", 257.0), ("Tsuki Tsuki ☆ Evening", 233.0), ("Offbeat", 320.0),
+    ("Kagenami", 416.0), ("Mizukumo", 310.0), ("From Noon Till Night", 285.0),
+    ("Overdriiiiiiveeee!!!!!", 368.0), ("Path Of Embers", 469.0), ("The Anchor", 581.0),
+    ("Kaze, Mizu, Hoshi", 761.0),
 ]
 ESTIMATED_III_IV = [
     0.0, 697.0, 953.0, 1204.0, 1492.0, 1721.5, 2043.5, 2460.5, 2741.0, 3027.5, 3410.0,
@@ -219,68 +219,68 @@ ESTIMATED_III_IV = [
 
 
 class TestTracksThatAreTheWholeVideo:
-    def _named(self, starts, pairs=DOOMSDAY_III_IV, end=5230.225):
+    def _named(self, starts, pairs=MOONFALL_III_IV, end=5230.225):
         return proposal.build(chapters_at(starts, end), tracks(*pairs))
 
     def test_estimated_chapters_are_named_by_where_each_song_plays(self):
-        # Named by length, chapter 2 came out as Gimme Chocolate!! - Distortion
-        # and Gimme Chocolate!! are within seconds of each other's length.
+        # Named by length, chapter 2 came out as Pass Me Honey!! - Fracture
+        # and Pass Me Honey!! are within seconds of each other's length.
         mapped = dict(self._named(ESTIMATED_III_IV).mapping())
-        assert mapped[1] == "Distortion"
-        assert mapped[4] == "Doki Doki ☆ Morning"
-        assert mapped[8] == "From Dusk Till Dawn"
+        assert mapped[1] == "Fracture"
+        assert mapped[4] == "Tsuki Tsuki ☆ Evening"
+        assert mapped[8] == "From Noon Till Night"
         songs = [t for t in mapped.values() if not t.startswith("Intro to ")]
-        assert sorted(songs) == sorted(t for t, _ in DOOMSDAY_III_IV)
+        assert sorted(songs) == sorted(t for t, _ in MOONFALL_III_IV)
 
     def test_a_song_cut_in_pieces_is_named_where_it_starts(self):
-        # THE ONE was estimated as three chapters (64:12, 69:26, 70:56 in
+        # THE ANCHOR was estimated as three chapters (64:12, 69:26, 70:56 in
         # minutes); its name belongs on the first real piece, not the biggest.
         mapped = dict(self._named(ESTIMATED_III_IV).mapping())
-        assert mapped[13] == "The One"
+        assert mapped[13] == "The Anchor"
 
     def test_leftover_pieces_say_which_song_they_belong_to(self):
         rows = self._named(ESTIMATED_III_IV).rows
         piece = next(r for r in rows if r.chapter == "15")
         assert piece.flag == proposal.FLAG_NO_MATCH
-        assert piece.note == "part of The One"
+        assert piece.note == "part of The Anchor"
 
     def test_a_missed_boundary_says_where_the_song_should_start(self):
-        # Without the boundary before Pa Pa Ya!!, Distortion's chapter runs on
+        # Without the boundary before La La Lu!!, Fracture's chapter runs on
         # through it; the song is left over, with where to split.
         starts = [s for s in ESTIMATED_III_IV if s != 953.0]
         result = self._named(starts)
         unused = [r for r in result.rows if r.flag == proposal.FLAG_UNUSED]
         assert [(r.proposed, r.note) for r in unused] == [
-            ("Pa Pa Ya!!", "should start at 15:51")
+            ("La La Lu!!", "should start at 15:51")
         ]
-        assert dict(result.mapping())[1] == "Distortion"
+        assert dict(result.mapping())[1] == "Fracture"
 
     def test_a_chapter_well_off_its_track_is_pointed_out(self):
         rows = self._named(ESTIMATED_III_IV).rows
-        gimme = next(r for r in rows if r.title == "Gimme Chocolate!!")
-        assert gimme.note == "starts 0:18 early"
+        honey = next(r for r in rows if r.title == "Pass Me Honey!!")
+        assert honey.note == "starts 0:18 early"
 
     def test_an_intro_chapter_is_named_as_the_songs_intro(self):
         # A disc authored with the intro as its own chapter: the CD track
         # includes the intro, but the song's name belongs on the song.
         result = proposal.build(
             chapters((0, 108), (108, 406), (406, 767)),
-            tracks(("BABYMETAL DEATH", 404.0), ("Megitsune", 361.0)),
+            tracks(("VELVETINE DEATH", 404.0), ("Kagenami", 361.0)),
         )
         assert result.mapping() == [
-            (0, "Intro to BABYMETAL DEATH"), (1, "BABYMETAL DEATH"), (2, "Megitsune")
+            (0, "Intro to VELVETINE DEATH"), (1, "VELVETINE DEATH"), (2, "Kagenami")
         ]
 
     def test_an_estimated_intro_is_named_too(self):
-        # Road of Resistance's flag entrance was estimated as its own chapter
+        # Path of Embers's flag entrance was estimated as its own chapter
         # (56:50 to 58:11, in minutes), ahead of the song.
         mapped = dict(self._named(ESTIMATED_III_IV).mapping())
-        assert mapped[10] == "Intro to Road Of Resistance"
-        assert mapped[11] == "Road Of Resistance"
+        assert mapped[10] == "Intro to Path Of Embers"
+        assert mapped[11] == "Path Of Embers"
 
     def test_a_piece_after_the_song_starts_is_not_an_intro(self):
         mapped = dict(self._named(ESTIMATED_III_IV).mapping())
-        assert 14 not in mapped and 15 not in mapped, "THE ONE's later pieces"
+        assert 14 not in mapped and 15 not in mapped, "THE ANCHOR's later pieces"
 
     def test_tracks_that_are_not_the_whole_video_are_matched_by_length(self):
         # Half a show against the whole video: the lengths decide, as before.
@@ -293,5 +293,5 @@ class TestTracksThatAreTheWholeVideo:
 
     def test_a_song_with_an_intro_is_not_called_late(self):
         rows = self._named(ESTIMATED_III_IV).rows
-        ror = next(r for r in rows if r.title == "Road Of Resistance")
+        ror = next(r for r in rows if r.title == "Path Of Embers")
         assert ror.note == ""

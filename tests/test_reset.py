@@ -31,7 +31,7 @@ def data_dir(tmp_path, monkeypatch):
 def media(tmp_path, monkeypatch):
     root = tmp_path / "Videos"
     root.mkdir()
-    paths = [root / "Budokan.mkv", root / "Wembley.mkv"]
+    paths = [root / "Starhall.mkv", root / "Ashgrove.mkv"]
     for path in paths:
         path.write_bytes(b"x" * 100)
 
@@ -51,7 +51,7 @@ def worked_on(root):
     """A library someone has spent time on."""
     data = library.rescan(root)
     for video in data["videos"].values():
-        video["chapters"][0].update(title="Megitsune", source="manual")
+        video["chapters"][0].update(title="Kagenami", source="manual")
         library.set_custom_name(video, f"My {video['display_name']}")
         video["musicbrainz_release_id"] = "rel"
     data["settings"]["hidden_folders"] = [str(root / "Extras")]

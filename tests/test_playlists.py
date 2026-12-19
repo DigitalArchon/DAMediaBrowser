@@ -20,7 +20,7 @@ def video(name, starts=(0.0, 100.0, 200.0), path=None):
 @pytest.fixture
 def data():
     return {"settings": {"library_root": "/lib"},
-            "videos": {"a": video("Budokan"), "b": video("Wembley")}}
+            "videos": {"a": video("Starhall"), "b": video("Ashgrove")}}
 
 
 def entries(*pairs):
@@ -36,7 +36,7 @@ class TestSaving:
         assert [(e.video_id, e.chapter_index, e.audio_only) for e in queue] == [
             ("a", 2, False), ("b", 0, False), ("a", 0, False),
         ]
-        assert queue[1].title == "Wembley 1" and queue[1].video_name == "Wembley"
+        assert queue[1].title == "Ashgrove 1" and queue[1].video_name == "Ashgrove"
 
     def test_it_comes_back_playing_as_the_queue_did(self, data):
         playlists.save(data, "Videos", entries(("a", 0), ("b", 1)), audio_only=False)
@@ -76,7 +76,7 @@ class TestSaving:
 class TestTheLibraryChanging:
     def test_a_chapter_split_since_is_found_by_where_it_starts(self, data):
         playlists.save(data, "Mix", entries(("a", 2)))  # starts at 200
-        data["videos"]["a"] = video("Budokan", starts=(0.0, 50.0, 100.0, 200.0))
+        data["videos"]["a"] = video("Starhall", starts=(0.0, 50.0, 100.0, 200.0))
         queue, _missing = playlists.queue_entries(data, playlists.get(data, "Mix"), True)
         assert queue[0].chapter_index == 3
 
@@ -91,7 +91,7 @@ class TestTheLibraryChanging:
 
         data["videos"] = {
             store.make_video_id("file", v["path"]): v
-            for v in (video("Budokan"), video("Wembley"))
+            for v in (video("Starhall"), video("Ashgrove"))
         }
         first = next(iter(data["videos"]))
         playlists.save(data, "Mix", entries((first, 1)))

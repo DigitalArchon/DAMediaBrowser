@@ -24,8 +24,8 @@ class TestOwnFolder:
 
     def test_a_disc_is_its_own_folder(self):
         # Hiding the folder it sits in would take every disc beside it too.
-        assert folders.own_folder(disc(f"{ROOT}/Discs/Budokan")) == PurePath(
-            f"{ROOT}/Discs/Budokan"
+        assert folders.own_folder(disc(f"{ROOT}/Discs/Starhall")) == PurePath(
+            f"{ROOT}/Discs/Starhall"
         )
 
 
@@ -35,8 +35,8 @@ class TestRevealTarget:
         assert (str(folder), str(item)) == (f"{ROOT}/Live", f"{ROOT}/Live/a.mkv")
 
     def test_a_disc_folder_is_shown_in_the_folder_holding_it(self):
-        folder, item = folders.reveal_target(disc(f"{ROOT}/Discs/Budokan"))
-        assert (str(folder), str(item)) == (f"{ROOT}/Discs", f"{ROOT}/Discs/Budokan")
+        folder, item = folders.reveal_target(disc(f"{ROOT}/Discs/Starhall"))
+        assert (str(folder), str(item)) == (f"{ROOT}/Discs", f"{ROOT}/Discs/Starhall")
 
 
 class TestFolderChain:
@@ -48,8 +48,8 @@ class TestFolderChain:
         assert folders.folder_chain(file_video(f"{ROOT}/a.mkv"), ROOT) == []
 
     def test_a_disc_can_hide_itself(self):
-        chain = folders.folder_chain(disc(f"{ROOT}/Budokan"), ROOT)
-        assert [str(f) for f in chain] == [f"{ROOT}/Budokan"]
+        chain = folders.folder_chain(disc(f"{ROOT}/Starhall"), ROOT)
+        assert [str(f) for f in chain] == [f"{ROOT}/Starhall"]
 
 
 class TestHiding:
@@ -82,13 +82,13 @@ def test_relative_names_read_from_the_library_root():
 
 class TestHidingOneVideo:
     def test_a_flagged_video_is_hidden_without_any_folder(self):
-        video = disc(f"{ROOT}/Discs/Budokan")
+        video = disc(f"{ROOT}/Discs/Starhall")
         folders.hide_video(video)
         assert folders.is_hidden(video, [])
         assert folders.hiding(video, []) == []
 
     def test_unhiding_clears_the_flag(self):
-        video = disc(f"{ROOT}/Discs/Budokan")
+        video = disc(f"{ROOT}/Discs/Starhall")
         folders.hide_video(video)
         folders.unhide_video(video)
         assert not folders.is_hidden(video, [])

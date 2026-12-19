@@ -152,8 +152,8 @@ needs_ffmpeg = pytest.mark.skipif(
 def _make_video(path: Path) -> None:
     chapters = path.with_suffix(".txt")
     chapters.write_text(
-        ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=Megitsune\n"
-        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=2000\nEND=4000\ntitle=Karate\n",
+        ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=Kagenami\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=2000\nEND=4000\ntitle=Mizukumo\n",
         encoding="utf-8",
     )
     subprocess.run(
@@ -203,10 +203,10 @@ def data_dir(tmp_path, monkeypatch):
 @pytest.fixture
 def read_only_library(tmp_path):
     root = tmp_path / "Concerts"
-    (root / "Tokyo Dome").mkdir(parents=True)
-    _make_video(root / "Tokyo Dome" / "Tokyo Dome.mkv")
-    _make_video(root / "Wembley.mp4")
-    (root / "Tokyo Dome" / "cover.jpg").write_bytes(
+    (root / "Harbor Dome").mkdir(parents=True)
+    _make_video(root / "Harbor Dome" / "Harbor Dome.mkv")
+    _make_video(root / "Ashgrove.mp4")
+    (root / "Harbor Dome" / "cover.jpg").write_bytes(
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi",
                         "-i", "color=c=red:s=64x64:d=1", "-frames:v", "1",
                         "-f", "image2pipe", "-c:v", "mjpeg", "-"],
@@ -246,7 +246,7 @@ def test_nothing_in_a_library_changes_whatever_is_done_with_it(
             cover=artwork.lookup(video_id))) == 2
         with pytest.raises(chapter_export.ExportError):
             chapter_export.export(video, chapter_export.CUE, root / "x.cue", roots)
-        assert audio_export.refused_folder(root / "Tokyo Dome", roots)
+        assert audio_export.refused_folder(root / "Harbor Dome", roots)
 
     assert _snapshot(root) == before
     written = {p.parent.name for p in data_dir.rglob("*") if p.is_file()}
@@ -261,7 +261,7 @@ def test_nothing_in_a_library_changes_whatever_is_done_to_the_libraries(
     data and then everything - changes only the app's records."""
     root = read_only_library
     before = _snapshot(root)
-    inner = root / "Tokyo Dome"
+    inner = root / "Harbor Dome"
 
     library.rescan(inner)
     data = library.rescan(root)
@@ -279,7 +279,7 @@ def test_nothing_in_a_library_changes_whatever_is_done_to_the_libraries(
     _set_writable(moved, False)
     library.relocate(root, moved)
     library.rescan(moved)
-    library.delete_library_data(moved / "Tokyo Dome")
+    library.delete_library_data(moved / "Harbor Dome")
     library.rescan(moved)
     library.delete_library_data(moved)
     library.rescan(moved)
@@ -293,10 +293,10 @@ def test_nothing_in_a_library_changes_whatever_is_done_to_the_libraries(
 
 
 def test_the_app_refuses_to_change_any_file_but_its_own(tmp_path, data_dir):
-    video = tmp_path / "Concerts" / "Budokan.mkv"
+    video = tmp_path / "Concerts" / "Starhall.mkv"
     video.parent.mkdir()
     video.write_bytes(b"video")
-    for path in (video, video.parent, data_dir / ".." / "Concerts" / "Budokan.mkv",
+    for path in (video, video.parent, data_dir / ".." / "Concerts" / "Starhall.mkv",
                  tmp_path / "elsewhere.json"):
         with pytest.raises(config.NotOwnFile):
             config.own(path)
@@ -304,7 +304,7 @@ def test_the_app_refuses_to_change_any_file_but_its_own(tmp_path, data_dir):
     (data_dir / "libraries").mkdir(parents=True)
     (data_dir / "libraries" / "out").symlink_to(video.parent)
     with pytest.raises(config.NotOwnFile):
-        config.own(data_dir / "libraries" / "out" / "Budokan.mkv")
+        config.own(data_dir / "libraries" / "out" / "Starhall.mkv")
     with pytest.raises(ValueError):
         store.delete_backup(video)
     assert video.read_bytes() == b"video"
@@ -316,7 +316,7 @@ def test_the_app_refuses_to_change_any_file_but_its_own(tmp_path, data_dir):
 def test_a_catalog_is_never_saved_into_a_library(tmp_path, data_dir):
     root = tmp_path / "Concerts"
     root.mkdir()
-    video = root / "Budokan.mkv"
+    video = root / "Starhall.mkv"
     video.write_bytes(b"video")
     data = store.default_library(str(root))
     data["videos"] = {"a": {"path": str(video)}}
@@ -325,7 +325,7 @@ def test_a_catalog_is_never_saved_into_a_library(tmp_path, data_dir):
                         (other / "sub" / "c.json", [str(other)])):
         with pytest.raises(catalog.CatalogError):
             catalog.export(data, path, roots)
-    assert video.read_bytes() == b"video" and sorted(os.listdir(root)) == ["Budokan.mkv"]
+    assert video.read_bytes() == b"video" and sorted(os.listdir(root)) == ["Starhall.mkv"]
     # Nor over something that isn't a catalog, anywhere.
     elsewhere = tmp_path / "notes.json"
     elsewhere.write_text("[1, 2]", encoding="utf-8")

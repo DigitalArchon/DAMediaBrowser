@@ -40,8 +40,8 @@ def catalog_at(root, **extra):
                      {"start": 300.0, "end": 600.0, "title": None, "source": "auto-numbered"},
                  ]}
         if i == 0:
-            video["chapters"][0].update(title="Megitsune", source="manual")
-            video["chapters"][1].update(title="Karate", source="manual")
+            video["chapters"][0].update(title="Kagenami", source="manual")
+            video["chapters"][1].update(title="Mizukumo", source="manual")
             video.update(extra)
         data["videos"][store.make_video_id("file", path)] = video
     store.save_library(data)
@@ -89,7 +89,7 @@ class TestAddingTheFolderOnTheOtherDevice:
         assert not store.has_library(a) and store.has_library(b)
         data = library.rescan(b)
         video = first_video(data, b)
-        assert [c["title"] for c in video["chapters"]] == ["Megitsune", "Karate"]
+        assert [c["title"] for c in video["chapters"]] == ["Kagenami", "Mizukumo"]
         assert video["path"] == str(b / FILES[0])
 
 
@@ -130,21 +130,21 @@ class TestExportAndImport:
         incoming = catalog.read(path)
         data, changed = catalog.import_into(incoming, b)
         assert changed == 3
-        assert first_video(data, b)["chapters"][0]["title"] == "Megitsune"
+        assert first_video(data, b)["chapters"][0]["title"] == "Kagenami"
         assert store.load_library_for_root(b)["settings"]["library_root"] == str(b)
 
     def test_it_merges_with_what_this_device_already_has(self, two_devices, tmp_path):
         a, b = two_devices
         incoming = store.load_library_for_root(a)
-        first_video(incoming, a).update(custom_name="Show One (Budokan)", hidden=True)
+        first_video(incoming, a).update(custom_name="Show One (Starhall)", hidden=True)
         local = catalog_at(b)
         mine = local["videos"][store.make_video_id("file", b / FILES[1])]
         mine["chapters"][0].update(title="Named here", source="manual")
         first_video(local, b)["chapters"][0].update(title=None, source="auto-numbered")
         store.save_library(local)
         data, _changed = catalog.import_into(incoming, b)
-        assert [c["title"] for c in first_video(data, b)["chapters"]] == ["Megitsune", "Karate"]
-        assert first_video(data, b)["display_name"] == "Show One (Budokan)"
+        assert [c["title"] for c in first_video(data, b)["chapters"]] == ["Kagenami", "Mizukumo"]
+        assert first_video(data, b)["display_name"] == "Show One (Starhall)"
         assert first_video(data, b)["hidden"] is True
         second = data["videos"][store.make_video_id("file", b / FILES[1])]
         assert second["chapters"][0]["title"] == "Named here", "further along here: kept"

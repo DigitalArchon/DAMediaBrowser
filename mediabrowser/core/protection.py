@@ -12,7 +12,7 @@
 Either is set on a single video, or on a whole library (in its settings),
 which then holds for every video in it whatever the video's own says - and
 wherever the video is seen from: a library nested in another shares its
-videos with it, so BABYMETAL made private keeps its videos private when
+videos with it, so VELVETINE made private keeps its videos private when
 they're on the shelf as MusicVids' too.
 """
 

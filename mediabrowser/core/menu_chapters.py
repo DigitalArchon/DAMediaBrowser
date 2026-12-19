@@ -277,10 +277,10 @@ def _instructions(disc: DiscMenu, video: dict, translate: bool) -> str:
     unreached = [i + 1 for i in range(len(video["chapters"])) if i not in disc.chapters()]
     rules = [
         "For every button give \"title\": the item's text exactly as the menu writes "
-        "it, without its list number (\"4. BxMxC\" is \"BxMxC\"), keeping any "
-        "credit such as \"(feat. F.HERO)\". Where the typeface makes letters "
+        "it, without its list number (\"4. TxRxN\" is \"TxRxN\"), keeping any "
+        "credit such as \"(feat. K.NOVA)\". Where the typeface makes letters "
         "ambiguous - a capital I drawn like a lowercase l, 0 and O - write the "
-        "song's official spelling (\"Iine!\", not \"line!\"). If the button isn't a "
+        "song's official spelling (\"Isora!\", not \"lsora!\"). If the button isn't a "
         "song at all - \"Play All\", \"Back\" - set \"is_title\" false, and name "
         "its chapter in \"others\" as below.",
     ]

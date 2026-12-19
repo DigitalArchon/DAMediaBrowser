@@ -21,7 +21,7 @@ def name(root: str) -> str:
 
 
 def owns(root: str) -> str:
-    """The folder's name as a possessive: "BABYMETAL's", "MusicVids'"."""
+    """The folder's name as a possessive: "VELVETINE's", "MusicVids'"."""
     text = name(root)
     return f"{text}'" if text.endswith(("s", "S")) else f"{text}'s"
 

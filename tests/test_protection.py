@@ -83,7 +83,7 @@ class TestLockedThroughARescan:
         calls = probing(monkeypatch, path)
         data = library.rescan(root)
         video_id, video = next(iter(data["videos"].items()))
-        video["chapters"][0].update(title="Megitsune", source="manual")
+        video["chapters"][0].update(title="Kagenami", source="manual")
         video["locked"] = True
         store.save_library(data)
         kept = copy.deepcopy(video)
@@ -112,7 +112,7 @@ class TestLockedThroughARescan:
         assert video_id in library.rescan(root)["videos"]
 
     def test_it_is_not_named_after_its_file(self):
-        video = {"type": "file", "display_name": "01. Megitsune", "locked": True,
+        video = {"type": "file", "display_name": "01. Kagenami", "locked": True,
                  "chapters": [{"title": None, "source": "auto-numbered",
                                "start": 0.0, "end": 200.0}]}
         assert library.name_single_chapters({"settings": {}, "videos": {"v": video}}) == 0
@@ -200,7 +200,7 @@ class TestCatalogs:
                 "chapters": [{"title": None, "source": "auto-numbered",
                               "start": 0.0, "end": 1.0}]}
         theirs = {"type": "file", "path": "/x",
-                  "chapters": [{"title": "Megitsune", "source": "manual",
+                  "chapters": [{"title": "Kagenami", "source": "manual",
                                 "start": 0.0, "end": 1.0}]}
         current = {"settings": {}, "videos": {"v": mine}}
         catalog.merge(current, {"settings": {}, "videos": {"v": theirs}})

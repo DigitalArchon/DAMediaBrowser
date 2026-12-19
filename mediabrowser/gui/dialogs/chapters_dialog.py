@@ -121,7 +121,7 @@ FLAG_COLOURS = {
 PASTE_INSTRUCTIONS = (
     "One track per line, from a sleeve, setlist.fm or anywhere. A leading track "
     "number and a duration anywhere on the line are both understood - \"3. "
-    "Megitsune 5:16\". Durations let the lengths place the chapters; without them "
+    "Kagenami 5:16\". Durations let the lengths place the chapters; without them "
     "the titles still name them, and tell detection how many songs to find. A pasted "
     "tracklist stays on this computer, unless the AI is asked to check (step 3)."
 )
@@ -466,7 +466,7 @@ class ChaptersDialog(QDialog):
         self.ai_translate_check = QCheckBox("Romanised titles")
         self.ai_translate_check.setToolTip(
             "Song titles as they're officially known in English-language releases - "
-            "usually romanised (Iine!, Megitsune), or the official English title where "
+            "usually romanised (Kirakumo!, Kagenami), or the official English title where "
             "there is one; never a translation of the meaning. The original is kept on the "
             "chapter so a search in either finds it."
         )
@@ -1954,7 +1954,7 @@ class ChaptersDialog(QDialog):
         what it's known as, how many songs, the setlist. All optional."""
         self.hint_known_as = QLineEdit()
         self.hint_known_as.setPlaceholderText(
-            "What it's likely to be found under - e.g. BABYMETAL LEGEND - METAL FORTH"
+            "What it's likely to be found under - e.g. VELVETINE CHRONICLE - IRON TIDE"
         )
         self.hint_songs = QSpinBox()
         self.hint_songs.setRange(0, 200)

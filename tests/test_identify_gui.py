@@ -26,7 +26,7 @@ def library(window, tmp_path):
         path = media / f"{name}.mkv"
         path.write_bytes(b"")
         video = file_video(starts=starts, titles=titles)
-        video.update(path=str(path), display_name=f"Artist - Budokan {name}")
+        video.update(path=str(path), display_name=f"Artist - Starhall {name}")
         videos[name] = video
     window.data = store.default_library(str(media))
     window.data["videos"] = videos
@@ -38,8 +38,8 @@ def library(window, tmp_path):
 @pytest.fixture
 def fake(monkeypatch):
     services = FakeServices()
-    rid, media = release([("Megitsune", 300.0), ("Karate", 312.0), ("The One", 600.0)])
-    services.releases = [{"id": rid, "title": "Budokan", "artist": "Artist"}]
+    rid, media = release([("Kagenami", 300.0), ("Mizukumo", 312.0), ("The Anchor", 600.0)])
+    services.releases = [{"id": rid, "title": "Starhall", "artist": "Artist"}]
     services.media[rid] = media
     monkeypatch.setattr(autoname, "Services", lambda *a, **k: services)
     return services
@@ -115,10 +115,10 @@ class TestARun:
         d.start()
         assert pump(app, lambda: not d.running() and d.summary.text(), timeout=10)
         whole = library.data["videos"]["whole"]
-        assert [c["title"] for c in whole["chapters"]] == ["Megitsune", "Karate", "The One"]
+        assert [c["title"] for c in whole["chapters"]] == ["Kagenami", "Mizukumo", "The Anchor"]
         assert naming.status(whole).state == naming.NAMED
         partly = library.data["videos"]["partly"]
-        assert [c["title"] for c in partly["chapters"]] == ["A", "The One"], "A is kept"
+        assert [c["title"] for c in partly["chapters"]] == ["A", "The Anchor"], "A is kept"
         assert d.summary.text() == "Done: 2 identified, 0 improved, 0 unchanged. No AI used."
         assert d.log.count() == 2
         assert "MusicBrainz: placed 3 chapters" in d.log.item(0).text() + d.log.item(1).text()

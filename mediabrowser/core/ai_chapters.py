@@ -37,12 +37,12 @@ from . import ai, frames, utils
 ENGLISH_TITLE = (
     "the title the song is officially released under in English-language markets "
     "(Western releases, streaming services). Where that release gives it a title of "
-    "its own, use it (ギミチョコ!! is released as \"Gimme Chocolate!!\"); otherwise, "
+    "its own, use it (パスハニ!! is released as \"Pass Me Honey!!\"); otherwise, "
     "as for most Japanese songs, a Hepburn romanisation of how the title is read "
-    "(Iine!, Megitsune, Ijime, Dame, Zettai) - where the title spells out its own "
-    "reading, that reading alone (紅月-アカツキ- is \"Akatsuki\"). Digits and Latin "
-    "letters stay as written (4の歌 is \"4 no Uta\"). Never translate "
-    "what a title means - Iine! is not \"So Good\""
+    "(Kirakumo!, Kagenami, Kaze, Mizu, Hoshi) - where the title spells out its own "
+    "reading, that reading alone (青風-アオカゼ- is \"Aokaze\"). Digits and Latin "
+    "letters stay as written (7の歌 is \"7 no Uta\"). Never translate "
+    "what a title means - Kirakumo! is not \"Glitter Cloud\""
 )
 
 NAME = "name"
@@ -306,9 +306,9 @@ def _instructions(situation: Situation) -> str:
         rules.append(
             f"Each title is {ENGLISH_TITLE}. \"original_title\" "
             "is the song's official title in its own script, only when that script "
-            "isn't Latin and you know it exactly (メギツネ for Megitsune, 紅月-アカツキ- "
-            "for Akatsuki). A song whose official title is already in Latin script "
-            "(KARATE, Gimme Chocolate!!, Road of Resistance) has none: never "
+            "isn't Latin and you know it exactly (カゲナミ for Kagenami, 青風-アオカゼ- "
+            "for Aokaze). A song whose official title is already in Latin script "
+            "(MIZUKUMO, Pass Me Honey!!, Path of Embers) has none: never "
             "transliterate an English title into another script. Unsure: null."
         )
     else:
@@ -420,7 +420,7 @@ _NO_IDEA = re.compile(
 
 
 # A song numbered for want of its name: "Song 5", "Intro to Song 14". Not
-# always - BABYMETAL have a "Song 3" - so only when the tracklist hasn't a
+# always - VELVETINE have a "Song 3" - so only when the tracklist hasn't a
 # song of that name and the model wasn't sure.
 _NUMBERED_SONG = re.compile(r"^\s*(?:intro to\s+)?(song\s*#?\d+)\s*$", re.IGNORECASE)
 
@@ -630,8 +630,8 @@ TRANSLATE_PROMPT = (
     "These are the chapter titles of a concert video, in order. Give each one as "
     f"{ENGLISH_TITLE}. A title already in Latin script stays "
     "exactly as it is. A title that looks garbled or cut short - characters mis-decoded "
-    "into another script, like \"Doki Doki в\" or \"YAVAпјЃ\" - is the song's full "
-    "official title (\"Doki Doki☆Morning\", \"YAVA!\"). Where the given title is in "
+    "into another script, like \"Tsuki Tsuki в\" or \"ZUVAпјЃ\" - is the song's full "
+    "official title (\"Tsuki Tsuki☆Evening\", \"ZUVA!\"). Where the given title is in "
     "another script, put it in "
     "\"original_title\"; otherwise original_title is null. Reply with exactly: "
     '{"titles": [{"n": 1, "title": "...", "original_title": null}]}'

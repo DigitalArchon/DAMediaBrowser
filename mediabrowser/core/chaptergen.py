@@ -377,7 +377,7 @@ def estimate_starts(levels: Levels, duration: float, song_count: int | None = No
 # video, a flag entrance, an intermission. Where the lengths place a track,
 # the audio can say where the song proper starts, and the part before it
 # becomes "Intro to <song>". Tuned on five concerts' 65 tracks against what
-# the video shows (and, for THE ONE, the person who knows the show): it
+# the video shows (and, for THE ANCHOR, the person who knows the show): it
 # found the 25 intros there, and no false ones.
 #
 # The song proper starts where the first real quiet stretch (INTRO_MIN_GAP

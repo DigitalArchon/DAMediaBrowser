@@ -62,13 +62,13 @@ def names_reply(*titles):
             if i < len(chapters):
                 chapters[i]["title"] = title
                 chapters[i]["source"] = "ai"
-                if title == "Megitsune":
-                    chapters[i]["original_title"] = "メギツネ"
+                if title == "Kagenami":
+                    chapters[i]["original_title"] = "カゲナミ"
                 rows.append(ai_chapters.Row(i + 1, chapters[i]["start"], title,
                                             chapters[i].get("original_title"),
                                             "high", "", False))
         return ai_chapters.Result(
-            mode=situation.mode, chapters=chapters, rows=rows, show="BABYMETAL at Budokan",
+            mode=situation.mode, chapters=chapters, rows=rows, show="VELVETINE at Starhall",
             notes="", frames_sent=6, model="anthropic/claude-sonnet-5",
         )
     return build
@@ -89,7 +89,7 @@ class TestAskingFromChaptersAndNames:
     def test_a_discs_chapters_are_named_where_they_are(
         self, app, window, tmp_path, measured, no_searching, configured, model
     ):
-        model["reply"] = names_reply("Opening", "Megitsune", "Karate")
+        model["reply"] = names_reply("Opening", "Kagenami", "Mizukumo")
         video = file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0))
         dialog = dialog_for(window, video, str(tmp_path / "media"))
         assert dialog.ask_ai_button.isEnabled()
@@ -98,20 +98,20 @@ class TestAskingFromChaptersAndNames:
         assert wait_for_answer(app, dialog)
         situation = model["situations"][0]
         assert situation.mode == ai_chapters.NAME
-        assert situation.context == "BABYMETAL / 10-BABYMETAL-BUDOKAN_THE-ONE-EDITION"
+        assert situation.context == "VELVETINE / 10-VELVETINE-STARHALL_THE-ANCHOR-EDITION"
         assert situation.translate and situation.frames_per_chapter == 2
         assert dialog.result() == ("name", [
-            (0, "Opening", None, "ai"), (1, "Megitsune", "メギツネ", "ai"),
-            (2, "Karate", None, "ai"),
+            (0, "Opening", None, "ai"), (1, "Kagenami", "カゲナミ", "ai"),
+            (2, "Mizukumo", None, "ai"),
         ])
         assert dialog.title_source() == "ai"
-        assert dialog.status.text().startswith("It thinks this is BABYMETAL at Budokan.")
-        assert dialog.tree.topLevelItem(1).text(3) == "high · メギツネ"
+        assert dialog.status.text().startswith("It thinks this is VELVETINE at Starhall.")
+        assert dialog.tree.topLevelItem(1).text(3) == "high · カゲナミ"
 
     def test_applying_stores_the_original_title_too(
         self, app, window, tmp_path, measured, no_searching, configured, model
     ):
-        model["reply"] = names_reply("Opening", "Megitsune", "Karate")
+        model["reply"] = names_reply("Opening", "Kagenami", "Mizukumo")
         video = file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0))
         window.data = store.default_library(str(tmp_path / "media"))
         window.data["videos"] = {"v": video}
@@ -121,10 +121,10 @@ class TestAskingFromChaptersAndNames:
         dialog.ask_ai()
         assert wait_for_answer(app, dialog)
         window.apply_chapters_result(dialog)
-        assert [c["title"] for c in video["chapters"]] == ["Opening", "Megitsune", "Karate"]
-        assert video["chapters"][1]["original_title"] == "メギツネ"
+        assert [c["title"] for c in video["chapters"]] == ["Opening", "Kagenami", "Mizukumo"]
+        assert video["chapters"][1]["original_title"] == "カゲナミ"
         assert all(c["source"] == "ai" for c in video["chapters"])
-        window.search.setText("メギツネ")
+        window.search.setText("カゲナミ")
         assert [vid for vid, _ in window._sorted_videos()] == ["v"]
 
     def test_the_proposal_and_the_audio_go_with_a_placed_estimate(
@@ -146,23 +146,23 @@ class TestAskingFromChaptersAndNames:
     def test_the_tracklist_goes_too_and_frames_can_be_left_out(
         self, app, window, tmp_path, measured, no_searching, configured, model
     ):
-        model["reply"] = names_reply("Megitsune", "Karate", "Starlight")
+        model["reply"] = names_reply("Kagenami", "Mizukumo", "Moonrise")
         dialog = dialog_for(window, file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0)))
-        paste(dialog, "メギツネ\nKarate\nStarlight")
+        paste(dialog, "カゲナミ\nMizukumo\nMoonrise")
         dialog.ai_frames_check.setChecked(False)
         dialog.ai_translate_check.setChecked(False)
         assert "frames" not in dialog.ai_hint.text() and "tracklist" in dialog.ai_hint.text()
         dialog.ask_ai()
         assert wait_for_answer(app, dialog)
         situation = model["situations"][0]
-        assert [t["title"] for t in situation.tracks] == ["メギツネ", "Karate", "Starlight"]
+        assert [t["title"] for t in situation.tracks] == ["カゲナミ", "Mizukumo", "Moonrise"]
         assert situation.tracks_source == "pasted"
         assert situation.frames_per_chapter == 0 and not situation.translate
 
     def test_changing_anything_drops_the_answer(
         self, app, window, tmp_path, measured, no_searching, configured, model
     ):
-        model["reply"] = names_reply("Opening", "Megitsune", "Karate")
+        model["reply"] = names_reply("Opening", "Kagenami", "Mizukumo")
         dialog = dialog_for(window, file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0)))
         dialog.ask_ai()
         assert wait_for_answer(app, dialog)
@@ -196,15 +196,15 @@ class TestTranslating:
         from mediabrowser.gui.dialogs.translate_dialog import TranslateDialog
 
         video = file_video(tmp_path, 900.0, starts=(0.0, 300.0, 600.0))
-        video["chapters"][0]["title"] = "メギツネ"
-        video["chapters"][2]["title"] = "Karate"
+        video["chapters"][0]["title"] = "カゲナミ"
+        video["chapters"][2]["title"] = "Mizukumo"
         window.data = store.default_library(str(tmp_path / "media"))
         window.data["videos"] = {"v": video}
         window.refresh_library()
         window.open_video("v")
         monkeypatch.setattr(
             ai_chapters, "translate_titles",
-            lambda titles, settings: [("Megitsune", "メギツネ"), ("Karate", None)],
+            lambda titles, settings: [("Kagenami", "カゲナミ"), ("Mizukumo", None)],
         )
         dialog = TranslateDialog(window, video)
         # Nothing goes until Romanise: first it says what would, and where.
@@ -213,12 +213,12 @@ class TestTranslating:
         assert outbound.entries() == [] and not dialog._jobs
         dialog.romanise_button.click()
         assert pump(app, lambda: dialog.apply_button.isEnabled())
-        assert dialog.tree.topLevelItem(0).text(2) == "Megitsune"
-        assert dialog.mapping() == [(0, "Megitsune", "メギツネ")]
+        assert dialog.tree.topLevelItem(0).text(2) == "Kagenami"
+        assert dialog.mapping() == [(0, "Kagenami", "カゲナミ")]
         window.apply_track_mapping(dialog.mapping(), "ai")
         assert video["chapters"][0] == {
-            "index": 0, "title": "Megitsune", "start": 0.0, "end": 300.0,
-            "source": "ai", "original_title": "メギツネ",
+            "index": 0, "title": "Kagenami", "start": 0.0, "end": 300.0,
+            "source": "ai", "original_title": "カゲナミ",
         }
         assert video["chapters"][2]["source"] == "auto-numbered", "untouched"
 
@@ -692,8 +692,8 @@ class TestTheDiscMenuTab:
             rows = []
             for i, (title, source, note) in enumerate([
                 ("Opening", "ai", "not on the menu"),
-                ("BABYMETAL DEATH", "menu", menu_chapters.MENU_NOTE),
-                ("Megitsune", "menu", menu_chapters.MENU_NOTE),
+                ("VELVETINE DEATH", "menu", menu_chapters.MENU_NOTE),
+                ("Kagenami", "menu", menu_chapters.MENU_NOTE),
             ]):
                 chapters[i].update(title=title, source=source)
                 rows.append(ai_chapters.Row(i + 1, chapters[i]["start"], title, None,
@@ -743,7 +743,7 @@ class TestTheDiscMenuTab:
         assert dialog.menu_button.text() == "Read It Again"
         window.apply_chapters_result(dialog)
         assert [(c["title"], c["source"]) for c in video["chapters"]] == [
-            ("Opening", "ai"), ("BABYMETAL DEATH", "menu"), ("Megitsune", "menu"),
+            ("Opening", "ai"), ("VELVETINE DEATH", "menu"), ("Kagenami", "menu"),
         ]
 
     def test_the_reading_survives_a_look_at_another_tab(

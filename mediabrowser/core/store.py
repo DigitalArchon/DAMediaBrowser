@@ -289,7 +289,7 @@ def migrate_legacy_library() -> None:
 # --- libraries -----------------------------------------------------------------
 #
 # A video's titles and chapters belong to the video, not to whichever library
-# it was named in. So libraries that overlap - MusicVids, and BABYMETAL inside
+# it was named in. So libraries that overlap - MusicVids, and VELVETINE inside
 # it - share one file: the outermost folder's, holding every video under it,
 # with each nested library's own settings (hidden folders, playlists, locked
 # and private) kept beside its own in NESTED_KEY. A file is a "tree".

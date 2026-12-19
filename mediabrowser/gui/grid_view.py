@@ -7,7 +7,7 @@ scrolls, selects and takes arrow keys for free, and one delegate's worth of
 styling is cheaper than reimplementing all of that.
 
 Titles are never shortened. Qt's icon mode would elide them to a fixed cell,
-which for a disc called "BABYMETAL - LIVE AT INTUIT DOME [2026]" leaves an
+which for a disc called "VELVETINE - LIVE AT LAKESIDE DOME [2026]" leaves an
 unreadable stub, so the cells are measured against the longest title on the
 shelf and every one is made that tall.
 """
@@ -329,7 +329,7 @@ NOT_CONNECTED_TIP = (
 def _label_for(video: dict, is_missing: bool, is_hidden: bool = False,
                is_away: bool = False) -> str:
     # A disc's folder name is often one long word joined by underscores
-    # ("BABYMETAL_LEGEND_MM_20NIGHT"), which word wrap can't break and the
+    # ("VELVETINE_CHRONICLE_NN_20NIGHT"), which word wrap can't break and the
     # tile then cuts off at both sides: let it wrap after each underscore.
     name = video["display_name"].replace("_", "_" + _WRAP_HERE)
     if is_away:

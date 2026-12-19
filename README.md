@@ -36,7 +36,7 @@ using AI tools.
 > a **USD per day** cap on each key in its dashboard, and since its credit
 > is prepaid, keeping only a small balance on the account caps it too.
 
-![DA Media Browser: concert Blu-rays and videos by BABYMETAL, Epica, Nightwish and Within Temptation as tiles, each with its cover](docs/social-preview.png)
+![DA Media Browser: a shelf of concert Blu-rays and videos as tiles, each with its cover](docs/social-preview.png)
 
 ## Requirements
 
@@ -191,9 +191,9 @@ alone. **Rescan** rescans every library on show, and the next start shows
 the same ones again.
 
 **Libraries inside libraries.** A video's titles and chapters belong to
-the video, not to the library it was named in. Add `BABYMETAL` as a
+the video, not to the library it was named in. Add `VELVETINE` as a
 library, name its concerts, then add the `MusicVids` folder around it:
-MusicVids picks up every name BABYMETAL has, and from then on the two
+MusicVids picks up every name VELVETINE has, and from then on the two
 share them — name a song in either and it's named in both. It works the
 other way round too: add a folder inside a library and it shows that
 library's videos from there, already named. Before either, the app says
@@ -516,8 +516,8 @@ is never sent frames: the request is refused, in words, before anything
 goes. Web search stays Nano-GPT's own.
 
 **Romanised titles.** The name a Japanese song goes by outside Japan is
-rarely a translation of it: いいね! is released as "Iine!", not "So Good",
-and メギツネ as "Megitsune". So wherever the AI names songs (the
+rarely a translation of it: きらくも! is released as "Kirakumo!", not
+"Glitter Cloud", and カゲナミ as "Kagenami". So wherever the AI names songs (the
 *Romanised titles* box, on by default) it gives each title as the song is
 officially released in English-language markets — a romanisation, or the
 song's official English title where it has one — and never translates the
@@ -622,7 +622,7 @@ choose which methods it may use:
 | Split videos in one piece where the music stops | free; the chapters still need names |
 | Read Blu-ray menus | AI; the disc's own names, a cent or two a disc |
 | AI looks at the video and searches the web | AI; a few cents a video. It also corrects a MusicBrainz search the file's name got wrong, and picks which release is the show |
-| Romanise titles | AI; as known in English (Iine!, not "So Good"); a fraction of a cent |
+| Romanise titles | AI; as known in English (Kirakumo!, not "Glitter Cloud"); a fraction of a cent |
 
 and whether the AI is **only a last resort** (free methods first, AI for
 what they couldn't name) or **most accurate first** (a Blu-ray's menu

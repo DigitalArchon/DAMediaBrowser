@@ -36,7 +36,7 @@ def a_change():
     chapters = [
         {"index": i, "title": title, "source": "menu", "start": s, "end": e}
         for i, (title, s, e) in enumerate(
-            [("Opening", 0.0, 300.0), ("Megitsune", 300.0, 600.0), ("Karate", 600.0, 900.0)]
+            [("Opening", 0.0, 300.0), ("Kagenami", 300.0, 600.0), ("Mizukumo", 600.0, 900.0)]
         )
     ]
     return autoname.Change(chapters, None, "release-1")
@@ -82,13 +82,13 @@ class TestLocked:
 
         window, video = shelf
         window.set_video_flag("v", "locked", True)
-        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Megitsune", True))
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Kagenami", True))
         window.rename_chapter(0)
         window.merge_with_next(0)
         window.rename_video("v")
         window.edit_chapters()
         assert video["chapters"][0]["title"] is None and len(video["chapters"]) == 3
-        assert video["display_name"] == "1. Doomsday I, II"
+        assert video["display_name"] == "1. Moonfall I, II"
         assert not window.editor.active()
         assert "locked" in window.status_label.text()
 
@@ -205,7 +205,7 @@ class TestIdentifyFromTheMenu:
         window.identify_video("v")
         assert pump(app, lambda: not window._identifying_videos)
         assert seen["video_id"] == "v" and seen["private"] is False
-        assert [c["title"] for c in video["chapters"]] == ["Opening", "Megitsune", "Karate"]
+        assert [c["title"] for c in video["chapters"]] == ["Opening", "Kagenami", "Mizukumo"]
         assert video["musicbrainz_release_id"] == "release-1"
         assert "Undo Last Identification" in window.status_label.text()
         assert window.undo_identify() == 1
@@ -299,13 +299,13 @@ class TestJustFigureItOut:
         assert pump(app, lambda: dialog._figured is not None)
         assert asked["options"].ai_policy == autoname.ACCURATE_FIRST
         assert asked["options"].only_sure is False, "someone is here to check"
-        assert dialog.tree.topLevelItem(1).text(2) == "Megitsune"
+        assert dialog.tree.topLevelItem(1).text(2) == "Kagenami"
         assert dialog.tree.topLevelItem(1).text(3) == "disc menu"
         assert dialog.result()[0] == "change"
         # The AI can be asked to check what it found.
-        assert [c["title"] for c in dialog._proposed_chapters()][1] == "Megitsune"
+        assert [c["title"] for c in dialog._proposed_chapters()][1] == "Kagenami"
         window.apply_chapters_result(dialog)
-        assert [c["title"] for c in video["chapters"]] == ["Opening", "Megitsune", "Karate"]
+        assert [c["title"] for c in video["chapters"]] == ["Opening", "Kagenami", "Mizukumo"]
         assert autoname.last_run(window.data) is None, "not a run's to undo"
 
     def test_its_report_can_be_read_afterwards(self, app, shelf, measured, no_searching,
@@ -344,20 +344,20 @@ class TestJustFigureItOut:
         monkeypatch.setattr(autoname, "identify", identify)
         dialog = dialog_for(window, video)
         assert not dialog.hints_area.isVisibleTo(dialog)
-        dialog.hint_known_as.setText("BABYMETAL LEGEND - METAL FORTH")
+        dialog.hint_known_as.setText("VELVETINE CHRONICLE - IRON TIDE")
         dialog.figure_it_out()
         assert pump(app, lambda: dialog._figured is not None)
         assert not asked["hints"], "put away, they aren't used"
         dialog.hints_toggle.setChecked(True)
         assert dialog.hints_area.isVisibleTo(dialog)
         dialog.hint_songs.setValue(15)
-        dialog.hint_setlist.setPlainText("1. METAL FORTH\n2. from me to u 4:01\n")
+        dialog.hint_setlist.setPlainText("1. IRON TIDE\n2. from you to me 4:01\n")
         dialog._figured = None
         dialog.figure_it_out()
         assert pump(app, lambda: dialog._figured is not None)
         hints = asked["hints"]
-        assert hints.known_as == "BABYMETAL LEGEND - METAL FORTH" and hints.songs == 15
-        assert hints.titles() == ["METAL FORTH", "from me to u"]
+        assert hints.known_as == "VELVETINE CHRONICLE - IRON TIDE" and hints.songs == 15
+        assert hints.titles() == ["IRON TIDE", "from you to me"]
 
     def test_a_tracklist_given_afterwards_takes_over(self, app, shelf, measured,
                                                       no_searching, configured,

@@ -20,8 +20,8 @@ class TestPlaceholders:
         assert naming.is_placeholder(title)
 
     @pytest.mark.parametrize("title", [
-        "Megitsune", "Song 4", "Song 3 (BABYMETAL x Slaughter to Prevail)", "4 no Uta",
-        "Intro to KARATE", "Chapter 01 - Opening", "Doki Doki☆Morning", "1999",
+        "Kagenami", "Song 4", "Song 3 (VELVETINE x Iron Orchard)", "7 no Uta",
+        "Intro to MIZUKUMO", "Chapter 01 - Opening", "Tsuki Tsuki☆Evening", "1999",
     ])
     def test_these_are_names(self, title):
         assert not naming.is_placeholder(title)
@@ -34,7 +34,7 @@ class TestStatus:
         assert s.describe() == "All named"
 
     def test_placeholders_dont_count(self):
-        s = naming.status(video(["Chapter 01", "Megitsune", None]))
+        s = naming.status(video(["Chapter 01", "Kagenami", None]))
         assert (s.state, s.named) == (naming.PARTLY, 1)
         assert s.describe() == "1 of 3 named" and s.needs_work
 
@@ -46,7 +46,7 @@ class TestStatus:
         assert (long.state, long.needs_work, long.describe()) == (naming.UNSPLIT, True, "Not split")
 
     def test_a_short_one_named_only_after_its_file_is_unverified(self):
-        clip = video(["Megitsune"], duration=240.0)
+        clip = video(["Kagenami"], duration=240.0)
         clip["chapters"][0]["source"] = naming.FILENAME_SOURCE
         s = naming.status(clip)
         assert (s.state, s.needs_work, s.describe()) == (naming.UNVERIFIED, True, "Unverified")
@@ -69,7 +69,7 @@ class TestNamedAfterTheFile:
         from mediabrowser.core import library, utils
 
         data = {"videos": {
-            "clip": {"display_name": "03. BABYMETAL - HEADBANGER!  [4K 50fps]",
+            "clip": {"display_name": "03. VELVETINE - OVERDRIVER!  [4K 50fps]",
                      "duration": 240.0, "chapters": [{"title": None, "source": "auto-numbered"}]},
             "named": {"display_name": "x", "duration": 240.0,
                       "chapters": [{"title": "Kept", "source": "manual"}]},
@@ -82,15 +82,15 @@ class TestNamedAfterTheFile:
             video.setdefault("type", "file")
         assert library.name_single_chapters(data) == 1
         clip = data["videos"]["clip"]["chapters"][0]
-        assert clip == {"title": "BABYMETAL - HEADBANGER!", "source": naming.FILENAME_SOURCE}
+        assert clip == {"title": "VELVETINE - OVERDRIVER!", "source": naming.FILENAME_SOURCE}
         assert data["videos"]["named"]["chapters"][0]["title"] == "Kept"
         assert data["videos"]["extra"]["chapters"][0]["title"] is None, "not a Blu-ray title"
         assert utils.matches_search(data["videos"]["clip"], data["videos"]["clip"]["chapters"],
-                                    "headbanger")
+                                    "overdriver")
         # Renamed, it follows; run again, nothing more to do.
-        data["videos"]["clip"]["display_name"] = "Headbanger!!"
+        data["videos"]["clip"]["display_name"] = "Overdriver!!"
         assert library.name_single_chapters(data) == 1
-        assert clip["title"] == "Headbanger!!"
+        assert clip["title"] == "Overdriver!!"
         assert library.name_single_chapters(data) == 0
 
     def test_splitting_doesnt_hand_the_whole_files_name_to_its_first_part(self):
@@ -106,7 +106,7 @@ class TestNamedAfterTheFile:
 
 class TestMarkedNamed:
     def test_marked_is_named_whatever_its_chapters_say(self):
-        partly = dict(video(["Megitsune", "Chapter 02"]), marked_named=True)
+        partly = dict(video(["Kagenami", "Chapter 02"]), marked_named=True)
         status = naming.status(partly)
         assert status.state == naming.MARKED and not status.needs_work
         assert status.describe() == "Marked named" and status.fraction == 1.0

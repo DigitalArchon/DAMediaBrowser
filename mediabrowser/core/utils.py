@@ -42,13 +42,13 @@ def guess_search_query(display_name: str) -> str:
 # "1. ", "02 - ", "3) " at the start of a file name: a position in a
 # series, not part of anything MusicBrainz would know it by.
 _LEADING_NUMBER_RE = re.compile(r"^\s*\d{1,3}\s*[.\-)]\s+")
-# When a TV recorder made it: "20260419 2100 [初]BABYMETAL ..." is a
+# When a TV recorder made it: "20260419 2100 [初]VELVETINE ..." is a
 # broadcast that started at 9pm on 19 April 2026. No release is known by it.
 _RECORDED_AT_RE = re.compile(r"^\s*(?:19|20)\d{6}(?:[\s_-]*\d{4}(?!\d))?\s*")
 # The suffix a multi-title Blu-ray's titles get: "Disc - Title 8".
 _TITLE_SUFFIX_RE = re.compile(r"\s+-\s+Title\s+\d+$")
 # What MusicBrainz's search reads as syntax rather than words: in
-# "AWAKENS -THE SUN ALSO RISES-" the hyphen means "without", and the
+# "RETURNS -THE MOON GOES ON-" the hyphen means "without", and the
 # release it names is the one search that can't find it.
 _SEARCH_SYNTAX_RE = re.compile(r'[+\-&|!(){}\[\]^"~*?:\\/]+')
 
@@ -59,7 +59,7 @@ def search_words(text: str) -> str:
 
 
 def _clean_folder_name(name: str) -> str:
-    # A folder named with hyphens for spaces (10-BABYMETAL-BUDOKAN) reads as
+    # A folder named with hyphens for spaces (10-VELVETINE-STARHALL) reads as
     # words once they are spaces; one that already has spaces keeps its
     # hyphens, which there usually separate artist from title.
     if " " not in name:
@@ -70,7 +70,7 @@ def _clean_folder_name(name: str) -> str:
 def suggest_search_query(video, library_root=None, max_folders: int = 2) -> str:
     """A MusicBrainz search to start from, for the person to edit.
 
-    A file's own name is often only a position in a set - "1. Doomsday I,
+    A file's own name is often only a position in a set - "1. Moonfall I,
     II" - with the artist and album in the folders above it, so up to
     `max_folders` of those (below the library root) are put in front. A
     folder whose name is already in the text adds nothing and is skipped.
@@ -155,8 +155,8 @@ def parse_pasted_tracklist(text: str):
             line = re.sub(r"\(\s*\)|\[\s*\]", "", line).strip(" \t-–—")
 
         line = _LEADING_TRACK_NUMBER_RE.sub("", line)
-        # A bullet before it, but nothing a title ends with: "White Flame
-        # -Byakuen-", "Elevator Girl (medley)".
+        # A bullet before it, but nothing a title ends with: "Grey Ember
+        # -Haiiro-", "Escalator Boy (medley)".
         title = line.strip().lstrip("-–—•* \t").strip()
         if not title:
             continue
@@ -221,7 +221,7 @@ def set_chapter_title(chapter, title, source: str = "manual", original_title=Non
     permanent blank.
 
     `original_title` is the song's own title where `title` is a translation
-    of it (BABYMETAL's "Megitsune" for "メギツネ"), kept so a search in
+    of it (VELVETINE's "Kagenami" for "カゲナミ"), kept so a search in
     either finds the song. Given, it's stored; not given, it survives only
     while the title it belongs to does.
     """
