@@ -14,7 +14,7 @@ but reports are taken seriously and credited in the fix unless you'd rather not 
 
 ## Supported versions
 
-DA Media Browser is in beta. Only the latest release (or `main`) gets fixes.
+Only the latest release (or `main`) gets fixes.
 
 ## What's in scope
 

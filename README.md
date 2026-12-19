@@ -24,17 +24,20 @@ And there's a simple interface to correct any mistakes by hand, most commonly
 the start of a song being a few seconds off in tracks entirely worked out
 using AI tools.
 
-> [!WARNING]
-> **This is beta software, provided as is, with no warranty or guarantee of
-> any kind** (see the [licence](LICENSE)). It only ever reads your media
-> files, but back up anything you can't afford to lose all the same.
+> [!NOTE]
+> DA Media Browser is provided as is, with no warranty or guarantee of any
+> kind (see the [licence](LICENSE)). It only ever reads your media files,
+> but back up anything you can't afford to lose all the same.
 >
 > **The AI features cost real money, and it can add up.** They're optional
 > and off until you give the app an API key, and each one says roughly what
 > it costs before it runs - but a large library identified with the AI is
 > many requests. Use an API key with a spending limit: Nano-GPT lets you set
 > a **USD per day** cap on each key in its dashboard, and since its credit
-> is prepaid, keeping only a small balance on the account caps it too.
+> is prepaid, keeping only a small balance on the account caps it too. The
+> names and chapter times the AI finds are written by language models and
+> can be wrong, even when they sound sure: look them over, and correct any
+> by hand.
 
 ![DA Media Browser: a shelf of concert Blu-rays and videos as tiles, each with its cover](docs/social-preview.png)
 
