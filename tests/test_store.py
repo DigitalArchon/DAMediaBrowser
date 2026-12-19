@@ -369,3 +369,25 @@ def test_an_older_file_that_cant_be_restored_is_kept_and_the_start_goes_on(tmp_p
     store.migrate_legacy_library()
     assert [b["reason"] for b in store.list_backups()] == [store.BACKUP_REASONS["upgraded"]]
     assert "Restore Library" in " ".join(store.take_notices())
+
+
+def test_an_older_file_that_cant_be_backed_up_is_left_and_the_start_goes_on(tmp_path,
+                                                                            monkeypatch):
+    root = str((tmp_path / "Glass Harbor").resolve())
+    store.save_library(store.default_library(root))
+    older = store.default_library(root)
+    older["videos"]["only"] = {"path": f"{root}/a.mkv", "display_name": "a", "chapters": []}
+    config.LEGACY_LIBRARY_FILE.write_text(json.dumps(older), encoding="utf-8")
+    before = config.LEGACY_LIBRARY_FILE.read_bytes()
+    real = store.atomic.write_bytes
+
+    def full(path, data, *args, **kwargs):
+        if store.backup_dir() in Path(path).parents:
+            raise OSError(28, "No space left on device")
+        return real(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(store.atomic, "write_bytes", full)
+    store.migrate_legacy_library()
+    assert config.LEGACY_LIBRARY_FILE.read_bytes() == before, "left where it was"
+    assert store.list_backups() == []
+    assert any("No space left" in notice for notice in store.take_notices())

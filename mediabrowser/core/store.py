@@ -273,10 +273,27 @@ def migrate_legacy_library() -> None:
     root = tree["root"]
     target = _file_for_root(root)
     if not target.exists():
-        config.own(legacy).replace(config.own(target))
+        try:
+            config.own(legacy).replace(config.own(target))
+        except OSError as error:
+            _tell_once(legacy, (
+                f"The older library file {legacy} couldn't be moved into the libraries "
+                f"({error.strerror or error}). It is left as it is, and tried again at the "
+                "next start."))
         return
-    kept = _backup({"path": legacy}, "upgraded", name=target.stem)
-    config.own(legacy).unlink()
+    # Deleted only once it is kept as a backup: a backup that couldn't be written
+    # (the disk full, a permission) leaves it where it is, and the app starts.
+    try:
+        kept = _backup({"path": legacy}, "upgraded", name=target.stem)
+        if kept is None:
+            return          # gone meanwhile: nothing to keep
+        config.own(legacy).unlink()
+    except OSError as error:
+        _tell_once(legacy, (
+            f"The older library file {legacy} was found beside the record of {root}, "
+            f"but couldn't be kept as a backup ({error.strerror or error}). It is left as "
+            "it is, and tried again at the next start."))
+        return
     try:
         restore_backup(kept)
     except (OSError, ValueError) as error:
