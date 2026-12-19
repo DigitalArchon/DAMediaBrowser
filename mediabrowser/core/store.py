@@ -234,21 +234,56 @@ def _read_json(path: Path):
 def migrate_legacy_library() -> None:
     """One-time move of the old single-file layout into the new per-folder
     layout, so upgrading the app doesn't lose anyone's existing data.
+
+    The old file is only ever moved, never deleted unread: one the disk can't
+    give now is left for the next start, a damaged one is set aside
+    (_set_aside), and one whose library has a record of its own already - an
+    older version of the app was run after the move, and wrote it again - is
+    kept as a backup and restored into that library (restore_backup), so a
+    name given in either is kept and both are there to go back to.
     """
-    if not config.LEGACY_LIBRARY_FILE.exists():
+    legacy = config.LEGACY_LIBRARY_FILE
+    data, problem, why = _load(legacy)
+    if problem == MISSING:
         return
-    data = _read_json(config.LEGACY_LIBRARY_FILE)
-    root = (data or {}).get("settings", {}).get("library_root")
-    if not root:
-        config.own(config.LEGACY_LIBRARY_FILE).unlink(missing_ok=True)
+    if problem == UNREADABLE:
+        _tell_once(legacy, (
+            f"The older library file {legacy} couldn't be read ({why}). It is left as "
+            "it is, and taken into the libraries once it can be read."))
+        return
+    tree = _tree_from_raw(data, legacy) if problem is None else None
+    if tree is None:
+        if (problem is None and isinstance(data, dict)
+                and not data.get("videos") and not data.get(NESTED_KEY)):
+            # A library from before any folder was scanned: nothing in it to keep.
+            config.own(legacy).unlink(missing_ok=True)
+            return
+        try:
+            aside = _set_aside(legacy)
+        except OSError as error:
+            _tell_once(legacy, (
+                f"The older library file {legacy} couldn't be read, nor put aside "
+                f"({error.strerror or error}). It is left as it is."))
+            return
+        _tell(f"The older library file {legacy} couldn't be read: it is damaged. It is "
+              f"kept as {aside}, and the libraries go on without it.")
         return
 
     config.ensure_data_dir()
+    root = tree["root"]
     target = _file_for_root(root)
     if not target.exists():
-        config.own(config.LEGACY_LIBRARY_FILE).replace(config.own(target))
-    else:
-        config.own(config.LEGACY_LIBRARY_FILE).unlink(missing_ok=True)
+        config.own(legacy).replace(config.own(target))
+        return
+    kept = _backup({"path": legacy}, "upgraded", name=target.stem)
+    config.own(legacy).unlink()
+    restore_backup(kept)
+    _tell(
+        f"An older library file ({legacy.name}, from before each library had a file of "
+        f"its own) was found beside the record of {root}. The videos only it had are in "
+        "that library now, and a video both had kept whichever copy was further along. "
+        "The older file, and the library as it was before, are kept as backups: File → "
+        "Restore Library… lists them.")
 
 
 # --- libraries -----------------------------------------------------------------
@@ -543,22 +578,26 @@ BACKUP_REASONS = {
     "merged": "before it was folded into a library around it",
     "moved": "before it was moved",
     "restored": "before a backup was restored into it",
+    "upgraded": "from the older single library file, when it was found beside this "
+                "library's own",
 }
 
 
-def _backup(tree: dict, reason: str) -> None:
+def _backup(tree: dict, reason: str, name: str | None = None) -> Path | None:
     """A copy of a tree's file as it is, before it is folded into another,
     moved, restored into or has a library forgotten: nothing is ever only
-    deleted (but by delete_everything, which means it)."""
+    deleted (but by delete_everything, which means it). Named after the file,
+    or `name`; returns where it is kept."""
     path = tree.get("path")
     if path is None or not Path(path).exists():
-        return
+        return None
     config.make_own_folder(backup_dir())
     now = time.time_ns()
     seconds, micro = divmod(now // 1000, 1_000_000)
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(seconds)) + f"-{micro:06d}"
-    atomic.write_bytes(config.own(backup_dir() / f"{Path(path).stem}-{stamp}-{reason}.json"),
-                       Path(path).read_bytes())
+    kept = config.own(backup_dir() / f"{name or Path(path).stem}-{stamp}-{reason}.json")
+    atomic.write_bytes(kept, Path(path).read_bytes())
+    return kept
 
 
 def list_backups() -> list[dict]:

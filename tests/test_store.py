@@ -4,7 +4,9 @@
 test run never reads or writes the real ~/.local/share library.
 """
 
+import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -229,6 +231,92 @@ class TestSettingsThatCantBeRead:
         assert config.APP_SETTINGS_FILE.read_bytes() == before
         assert store.load_app_settings()["ai_model"] == "kept"
         assert any("settings" in notice for notice in store.take_notices())
+
+
+class TestTheOlderLibraryFile:
+    """library.json, from before each library had a file of its own, is moved into the
+    new layout at start - and never deleted unread."""
+
+    def video(self, root, name, titles):
+        return {"type": "file", "path": str(Path(root) / f"{name}.mkv"), "display_name": name,
+                "duration": 200.0,
+                "chapters": [{"title": title, "start": i * 100.0, "end": (i + 1) * 100.0,
+                              "source": "manual" if title else "auto-numbered"}
+                             for i, title in enumerate(titles)]}
+
+    def legacy(self, data):
+        config.LEGACY_LIBRARY_FILE.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_one_alone_becomes_its_librarys_record(self, tmp_path):
+        root = str(tmp_path / "Glass Harbor")
+        data = store.default_library(root)
+        data["videos"]["a"] = self.video(root, "Northbound", ["Paper Lanterns", "Song 7"])
+        self.legacy(data)
+        store.migrate_legacy_library()
+        assert not config.LEGACY_LIBRARY_FILE.exists()
+        assert store.load_library_for_root(root)["videos"]["a"]["chapters"][0]["title"] == (
+            "Paper Lanterns")
+
+    def test_one_beside_its_librarys_record_is_restored_into_it_and_kept(self, tmp_path):
+        root = str((tmp_path / "Glass Harbor").resolve())
+        now = store.default_library(root)
+        now["videos"]["both"] = self.video(root, "Copperfield Hall 2026", ["", ""])
+        store.save_library(now)
+        older = store.default_library(root)
+        older["videos"]["both"] = self.video(root, "Copperfield Hall 2026",
+                                             ["Paper Lanterns", ""])
+        older["videos"]["only"] = self.video(root, "Copperfield Hall 2024",
+                                             ["Northbound", "Song 7"])
+        self.legacy(older)
+
+        store.migrate_legacy_library()
+
+        videos = store.load_library_for_root(root)["videos"]
+        assert videos["both"]["chapters"][0]["title"] == "Paper Lanterns"
+        assert videos["only"]["chapters"][1]["title"] == "Song 7"
+        assert not config.LEGACY_LIBRARY_FILE.exists()
+        reasons = sorted(backup["reason"] for backup in store.list_backups())
+        assert reasons == sorted([store.BACKUP_REASONS["upgraded"],
+                                  store.BACKUP_REASONS["restored"]])
+        upgraded = next(b for b in store.list_backups()
+                        if b["reason"] == store.BACKUP_REASONS["upgraded"])
+        assert set(upgraded["videos"]) == {"both", "only"}
+        assert "Restore Library" in " ".join(store.take_notices())
+
+    def test_a_damaged_one_is_set_aside_not_deleted(self):
+        config.LEGACY_LIBRARY_FILE.write_text('{"settings": {"library_root": "/m', "utf-8")
+        store.migrate_legacy_library()
+        aside = config.LEGACY_LIBRARY_FILE.with_name("library.json.unreadable")
+        assert aside.read_text(encoding="utf-8") == '{"settings": {"library_root": "/m'
+        assert str(aside) in " ".join(store.take_notices())
+
+    def test_one_with_videos_and_no_folder_is_set_aside(self):
+        self.legacy({"settings": {"library_root": None}, "videos": {"a": {"path": "/m/a"}}})
+        store.migrate_legacy_library()
+        assert config.LEGACY_LIBRARY_FILE.with_name("library.json.unreadable").exists()
+
+    def test_an_empty_one_from_before_any_scan_goes(self):
+        self.legacy(store.default_library())
+        store.migrate_legacy_library()
+        assert not config.LEGACY_LIBRARY_FILE.exists()
+        assert list(config.DATA_DIR.glob("library.json*")) == []
+
+    @pytest.mark.skipif(not _cant_read_files(), reason="root reads any file")
+    def test_one_the_disk_cant_give_is_left_for_the_next_start(self, tmp_path):
+        root = str(tmp_path / "Glass Harbor")
+        data = store.default_library(root)
+        data["videos"]["a"] = self.video(root, "Northbound", ["Paper Lanterns"])
+        self.legacy(data)
+        before = config.LEGACY_LIBRARY_FILE.read_bytes()
+        config.LEGACY_LIBRARY_FILE.chmod(0)
+        try:
+            store.migrate_legacy_library()
+        finally:
+            config.LEGACY_LIBRARY_FILE.chmod(0o600)
+        assert config.LEGACY_LIBRARY_FILE.read_bytes() == before
+        store.migrate_legacy_library()
+        assert not config.LEGACY_LIBRARY_FILE.exists()
+        assert "a" in store.load_library_for_root(root)["videos"]
 
 
 class TestMergeChapters:
