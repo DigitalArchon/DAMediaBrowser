@@ -86,6 +86,17 @@ def own_settings(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_notices_left_over():
+    """What the store has to say about a file it set aside is the process's (store.
+    take_notices): a test's is never said by the next test's window."""
+    from mediabrowser.core import store
+
+    store.take_notices()
+    yield
+    store.take_notices()
+
+
+@pytest.fixture(autouse=True)
 def network_through_urlopen(monkeypatch):
     """netguard's transport is the one place a request leaves the app. The
     tests fake the network at urllib.request.urlopen, as they always have,

@@ -69,7 +69,9 @@ REVIEWED = {
     "core/dvd.py": 1,           # a DVD's sectors into ffmpeg's input, a pipe
     "core/library.py": 2,       # covers renamed within ARTWORK_DIR; folders to list, to a pipe
     "core/player.py": 2,        # mpv's socket, in the session's runtime folder
-    "core/store.py": 13,        # settings, library files and backups - all through config.own
+    # settings, library files and backups, and a damaged one set aside beside where it was
+    # (store._set_aside) - all through config.own
+    "core/store.py": 16,
     "gui/app.py": 2,            # /proc/self/coredump_filter: no memory in a crash dump
     # the folder Qt's settings were set aside in (tempfile.mkdtemp, in $XDG_RUNTIME_DIR or the
     # temporary folder), removed as the app ends - or a crashed run's, this app's and this

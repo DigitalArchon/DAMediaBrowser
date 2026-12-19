@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -24,17 +25,140 @@ DEFAULT_APP_SETTINGS = {
 }
 
 
+# --- the app's own files that can't be read --------------------------------------
+#
+# A library's record, or settings.json, that can't be read is never taken for
+# one that isn't there: the next save would write over it, and the names and
+# chapters in it - or every setting - would be gone for good. What happens
+# depends on why it can't be read:
+#
+# - Damaged (not JSON, or not the shape the app writes): it can't be mended by
+#   waiting, so it is set aside beside where it was, under a name nothing else
+#   uses - libraries/<name>.json.unreadable, then .unreadable-2 and on, never
+#   one taken - and the app goes on without it; the window says which file and
+#   where it is kept, once.
+# - Unreadable for now (the disk said no: an I/O error, a permission): it may
+#   be fine once the disk answers, so it is left where it is, and nothing is
+#   written over it until it can be read again.
+
+# What a file set aside has added to its name.
+SET_ASIDE = ".unreadable"
+DAMAGED, UNREADABLE, MISSING = "damaged", "unreadable", "missing"
+
+# What the window has yet to say about the app's own files (take_notices).
+_notices_lock = threading.Lock()
+_notices: list[str] = []
+# The files said once already to be unreadable for now, this run.
+_told_unreadable: set[str] = set()
+
+
+def _tell(text: str) -> None:
+    with _notices_lock:
+        _notices.append(text)
+
+
+def _tell_once(path, text: str) -> None:
+    with _notices_lock:
+        if str(path) in _told_unreadable:
+            return
+        _told_unreadable.add(str(path))
+        _notices.append(text)
+
+
+def take_notices() -> list[str]:
+    """What the window has to say about the app's own files - one set aside,
+    one that couldn't be read - and hasn't yet: each is given once."""
+    with _notices_lock:
+        found = list(_notices)
+        _notices.clear()
+    return found
+
+
+def has_notices() -> bool:
+    with _notices_lock:
+        return bool(_notices)
+
+
+def _load(path):
+    """(what `path` holds, read as JSON, None, "") - or (None, DAMAGED, why) for a
+    file that isn't JSON, (None, UNREADABLE, why) for one the disk couldn't give
+    just now, and (None, MISSING, "") for one that isn't there. The bytes are read
+    first and decoded after, so that one is never taken for the other."""
+    try:
+        raw = Path(path).read_bytes()
+    except FileNotFoundError:
+        return None, MISSING, ""
+    except OSError as error:
+        return None, UNREADABLE, error.strerror or str(error)
+    try:
+        return safejson.loads(raw.decode("utf-8")), None, ""
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        return None, DAMAGED, str(error)
+
+
+def _set_aside(path) -> Path:
+    """Move a damaged file of the app's own out of the way, beside where it was,
+    under the first name of `<name>.unreadable`, `<name>.unreadable-2`... that
+    isn't taken: what was there is never written over. Returns where it is kept.
+    Raises OSError if it can't be moved."""
+    path = config.own(path)
+    number = 1
+    while True:
+        aside = config.own(path.with_name(
+            path.name + SET_ASIDE + ("" if number == 1 else f"-{number}")))
+        number += 1
+        try:
+            # A hard link fails if the name is taken, where a rename would
+            # replace what is there.
+            os.link(path, aside, follow_symlinks=False)
+        except FileExistsError:
+            continue
+        except OSError:
+            # A file system without hard links: the name is looked at first.
+            if os.path.lexists(aside):
+                continue
+            os.rename(path, aside)
+        else:
+            path.unlink()
+        atomic.sync_folder(path.parent)
+        return aside
+
+
+# Settings as loaded from a settings.json the disk couldn't give: the defaults,
+# marked so that saving them doesn't write over the file (save_app_settings).
+NOT_READ_KEY = "_not_read"
+_settings_lock = threading.Lock()
+
+
 def load_app_settings() -> dict:
     config.ensure_data_dir()
-    if not config.APP_SETTINGS_FILE.exists():
-        return dict(DEFAULT_APP_SETTINGS)
-    try:
-        with open(config.APP_SETTINGS_FILE, encoding="utf-8") as f:
-            settings = safejson.load(f)
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-        return dict(DEFAULT_APP_SETTINGS)
-    if not isinstance(settings, dict):
-        # A file edited into another shape (a list, a string) is as good as none.
+    with _settings_lock:
+        settings, problem, why = _load(config.APP_SETTINGS_FILE)
+        if problem == UNREADABLE:
+            _tell_once(config.APP_SETTINGS_FILE, (
+                f"The app's settings couldn't be read ({config.APP_SETTINGS_FILE}: {why}). "
+                "It goes on with its defaults for now - nothing is sent anywhere - and "
+                "won't save over the file until it can be read again."))
+            return dict(DEFAULT_APP_SETTINGS, **{NOT_READ_KEY: True})
+        if problem == DAMAGED or (problem is None and not isinstance(settings, dict)):
+            # Damaged, or edited into another shape (a list, a string): kept
+            # aside, never written over by the next save.
+            try:
+                aside = _set_aside(config.APP_SETTINGS_FILE)
+            except OSError as error:
+                _tell_once(config.APP_SETTINGS_FILE, (
+                    f"The app's settings couldn't be read ({config.APP_SETTINGS_FILE} is "
+                    f"damaged), nor put aside ({error.strerror or error}). The app goes on "
+                    "with its defaults - nothing is sent anywhere - and won't save over "
+                    "the file."))
+                return dict(DEFAULT_APP_SETTINGS, **{NOT_READ_KEY: True})
+            _tell(
+                f"The app's settings couldn't be read: {config.APP_SETTINGS_FILE} is "
+                f"damaged. It is kept as {aside}, and the app starts again from its "
+                "defaults: nothing is sent anywhere until it is allowed again in "
+                "Settings → Privacy.")
+            return dict(DEFAULT_APP_SETTINGS)
+    if problem == MISSING:
         return dict(DEFAULT_APP_SETTINGS)
     merged = dict(DEFAULT_APP_SETTINGS)
     merged.update(settings)
@@ -50,7 +174,12 @@ def save_app_settings(settings: dict) -> None:
     and nothing sends one, but a file saved from before it did, or by any
     window that loaded it and saves its own choices, would otherwise go on
     holding the password in plain text. What is left - the user name, if any -
-    is still refused, and says how to put it right."""
+    is still refused, and says how to put it right.
+
+    Settings loaded while settings.json couldn't be read (NOT_READ_KEY) are
+    the defaults, not what the file holds: they aren't saved over it."""
+    if settings.get(NOT_READ_KEY):
+        return
     config.ensure_data_dir()
     if isinstance(settings.get(AI_ENDPOINT), str):
         settings = dict(settings, **{AI_ENDPOINT: netguard.without_password(
@@ -97,11 +226,9 @@ def _file_for_root(root) -> Path:
 
 
 def _read_json(path: Path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return safejson.load(f)
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-        return None
+    """What `path` holds, or None if it can't be read for any reason: for a
+    backup, which is only listed when it can be."""
+    return _load(path)[0]
 
 
 def migrate_legacy_library() -> None:
@@ -153,6 +280,9 @@ LOADED_KEY = "_loaded"
 _lock = threading.RLock()
 # Library file path -> ((mtime, size), tree): reread only when it changes.
 _cache: dict[str, tuple[tuple, dict | None]] = {}
+# Library files the disk couldn't give when last asked, by path: nothing is
+# written over them, or removed, until they can be read (Unreadable).
+_unreadable: dict[str, str] = {}
 # Bumped whenever a tree is written or reread, for flagged_roots().
 _generation = 0
 _flagged: tuple = (None, -1, [])
@@ -235,10 +365,78 @@ def _tree_from_raw(raw, path) -> dict | None:
     return {"root": root, "libraries": libraries, "videos": videos, "path": path}
 
 
+class Unreadable(OSError):
+    """A library's file the disk couldn't give: it isn't written over, or
+    removed, until it can be read again."""
+
+
+def _whose(path, text: bytes = b"") -> str | None:
+    """The library whose record `path` is, when it can be told: a folder whose
+    file this is, named in what can still be read of it, or in a backup of it."""
+    stem = Path(path).stem
+    names = []
+    for match in re.finditer(rb'"library_root"\s*:\s*("(?:[^"\\]|\\.)*")', text):
+        try:
+            names.append(json.loads(match.group(1)))
+        except ValueError:
+            continue
+    folder = backup_dir()
+    for backup in sorted(folder.glob(f"{stem}-*.json")) if folder.is_dir() else []:
+        found = _tree_from_raw(_read_json(backup), backup)
+        if found is not None:
+            names.append(found["root"])
+    for name in names:
+        if isinstance(name, str) and hashlib.sha1(
+                name.encode("utf-8")).hexdigest()[:16] == stem:
+            return name
+    return None
+
+
+def _has_backup(path) -> bool:
+    folder = backup_dir()
+    return folder.is_dir() and any(folder.glob(f"{Path(path).stem}-*.json"))
+
+
+def _damaged_record(path) -> None:
+    """A library's file that isn't a library's record: set aside (_set_aside),
+    and the window told which library it was and where the file is kept. The
+    library is off the list; added again, it starts afresh, and never over
+    this file."""
+    try:
+        text = Path(path).read_bytes()
+    except OSError:
+        text = b""
+    root = _whose(path, text)
+    which = f"The record of the library {root}" if root else (
+        f"A library's record ({Path(path).name})")
+    try:
+        aside = _set_aside(path)
+    except OSError as error:
+        _unreadable[str(path)] = error.strerror or str(error)
+        _tell_once(path, (
+            f"{which} couldn't be read: the file is damaged, and couldn't be put "
+            f"aside ({error.strerror or error}). Nothing is written over it."))
+        return
+    text = (f"{which} couldn't be read: the file is damaged. Nothing was written over "
+            f"it: it is kept as {aside}. "
+            + ("The library is off the list for now; added again, it is scanned afresh."
+               if root else
+               "Its library is off the list for now; added again, it is scanned afresh."))
+    if _has_backup(path):
+        text += (" File → Restore Library… has a backup of it, which brings back the "
+                 "names and chapters it held then.")
+    _tell(text)
+
+
 def _trees() -> list[dict]:
     """Every stored tree, from the cache when its file hasn't changed. The
     trees are the cache's own: callers under the lock change them only
-    to write them."""
+    to write them.
+
+    A file that isn't a library's record is set aside (_damaged_record). One
+    the disk can't give just now is left where it is, and is in _unreadable
+    until it can be read: shown as it was last read, if it was this run, and
+    never written over meanwhile."""
     global _generation
     config.ensure_data_dir()
     trees, seen = [], set()
@@ -247,14 +445,38 @@ def _trees() -> list[dict]:
         seen.add(key)
         try:
             stat = path.stat()
-        except OSError:
+        except FileNotFoundError:
             continue
-        stamp = (stat.st_mtime_ns, stat.st_size)
+        except OSError as error:
+            stamp, problem, why = None, UNREADABLE, error.strerror or str(error)
+        else:
+            stamp, problem, why = (stat.st_mtime_ns, stat.st_size), None, ""
         cached = _cache.get(key)
-        if cached is None or cached[0] != stamp:
-            _cache[key] = (stamp, _tree_from_raw(_read_json(path), path))
+        if problem is None and (cached is None or cached[0] != stamp):
+            raw, problem, why = _load(path)
+            if problem == MISSING:
+                _cache.pop(key, None)
+                continue
+            if problem is None:
+                tree = _tree_from_raw(raw, path)
+                if tree is None:
+                    problem = DAMAGED
+                else:
+                    _cache[key] = (stamp, tree)
+                    _generation += 1
+        if problem == DAMAGED:
+            _cache.pop(key, None)
+            _damaged_record(path)
             _generation += 1
-        if _cache[key][1] is not None:
+            continue
+        if problem == UNREADABLE:
+            _unreadable[key] = why
+            _tell_once(path, (
+                f"A library's record ({path}) couldn't be read just now: {why}. It is "
+                "left as it is, and nothing is written over it until it can be read."))
+        else:
+            _unreadable.pop(key, None)
+        if key in _cache and _cache[key][1] is not None:
             trees.append(_cache[key][1])
     folder = str(config.LIBRARIES_DIR)
     for key in [k for k in _cache if k not in seen and str(Path(k).parent) == folder]:
@@ -293,6 +515,11 @@ def _write(tree: dict) -> None:
         raw[NESTED_KEY] = nested
     config.ensure_data_dir()
     path = config.own(_file_for_root(tree["root"]))
+    if str(path) in _unreadable:
+        raise Unreadable(
+            f"The record of the library {tree['root']} couldn't be read just now "
+            f"({_unreadable[str(path)]}), so nothing was written over it. Try again "
+            "once it can be read.")
     try:
         atomic.write_json(path, raw)
     except BaseException:
@@ -479,6 +706,7 @@ def delete_everything() -> None:
                 config.own(path).unlink(missing_ok=True)
         config.own(config.LEGACY_LIBRARY_FILE).unlink(missing_ok=True)
         _cache.clear()
+        _unreadable.clear()
         _generation += 1
 
 
@@ -487,6 +715,9 @@ def _remove(tree: dict) -> None:
     path = tree.get("path")
     if path is None:
         return
+    if str(path) in _unreadable:
+        raise Unreadable(f"{path} couldn't be read just now ({_unreadable[str(path)]}), "
+                         "so it was left where it is.")
     config.own(path).unlink(missing_ok=True)
     _cache.pop(str(path), None)
     _generation += 1
@@ -545,6 +776,21 @@ def load_library_for_root(root) -> dict:
     data["settings"]["library_root"] = root
     data[LOADED_KEY] = dict(videos)
     return data
+
+
+def refuse_if_unreadable(root) -> None:
+    """Raise Unreadable if a library at `root` would be saved over a record the
+    disk couldn't give just now: a scan of it would find nothing it could keep,
+    and must not start afresh over what that record may still hold."""
+    root = _norm(root)
+    with _lock:
+        holder = _holder(_trees(), root)
+        path = str(holder["path"]) if holder is not None else str(_file_for_root(root))
+        if path in _unreadable:
+            raise Unreadable(
+                f"The record of the library {root} couldn't be read just now "
+                f"({_unreadable[path]}), so it isn't scanned afresh over it. Try again "
+                "once it can be read.")
 
 
 def has_library(root) -> bool:

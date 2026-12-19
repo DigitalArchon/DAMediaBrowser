@@ -1044,6 +1044,23 @@ class MainWindow(QMainWindow):
                 state = "warning"
             self._set_status(text, state)
         self.show_missing_button.setVisible(bool(roots) and bool(self._missing))
+        if store.has_notices():
+            # Once the event loop runs: at start, after the window is shown.
+            QTimer.singleShot(0, self._say_notices)
+
+    def _say_notices(self) -> None:
+        """What the store found wrong with the app's own files - a library's
+        record or settings.json damaged and set aside, or one the disk couldn't
+        give - said once each. The box is opened, not run: nothing waits on it."""
+        notices = store.take_notices()
+        if not notices or self._closed:
+            return
+        box = QMessageBox(QMessageBox.Warning, "Some Saved Data Couldn't Be Read",
+                          "\n\n".join(notices), QMessageBox.Ok, self)
+        box.setTextFormat(Qt.PlainText)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.open()
+        self._notice_box = box
 
     def _library_name(self, root: str) -> str:
         """A library on show, as the library list names it."""

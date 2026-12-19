@@ -267,6 +267,9 @@ def rescan(root_path, progress_cb=None, force=False, cancel=None, network_uri=No
     # wait for good (disk.is_folder).
     if not disk.is_folder(root_path):
         raise LibraryUnavailable(_unavailable(root_path))
+    # Nor is a library scanned afresh over a record of it the app's own disk
+    # couldn't give just now: what that record holds may be fine once it can.
+    store.refuse_if_unreadable(root_path)
     # Its server gone a moment ago, a hard NFS mount still answers for the
     # folder from what it remembers - and then waits for good on the first
     # file. So the scan is watched, and fails the same way once it has stood

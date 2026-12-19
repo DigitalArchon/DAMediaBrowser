@@ -239,3 +239,28 @@ class TestWhileAJobRuns:
         window.rescan()
         assert pump(app, lambda: not window._scanning)
         assert window.data["videos"][vid]["chapters"][0]["title"] == "Named meanwhile"
+
+
+class TestARecordSetAside:
+    def test_the_window_says_once_where_a_damaged_record_is_kept(self, two, app):
+        from PySide6.QtWidgets import QApplication, QMessageBox
+
+        from mediabrowser.gui.main_window import MainWindow
+
+        window, roots = two
+        path = store._file_for_root(roots[1])
+        path.write_bytes(path.read_bytes()[:-20])
+        reopened = MainWindow()
+        try:
+            QApplication.processEvents()
+            boxes = [box for box in reopened.findChildren(QMessageBox) if box.isVisible()]
+            assert len(boxes) == 1
+            text = boxes[0].text()
+            assert roots[1] in text and f"{path.name}.unreadable" in text
+            assert roots[1] not in [lib["root"] for lib in store.list_libraries()]
+            boxes[0].accept()
+            reopened.refresh_library()
+            QApplication.processEvents()
+            assert not [box for box in reopened.findChildren(QMessageBox) if box.isVisible()]
+        finally:
+            reopened.close()
