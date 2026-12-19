@@ -80,6 +80,32 @@ class TestWrittenWhole:
         assert json.loads(target.read_text()) == {"kept": True}
         assert leftovers(tmp_path) == []
 
+    def test_a_write_called_off_before_it_lands_leaves_the_file_as_it_was(
+            self, tmp_path, monkeypatch):
+        """An export let go of - stuck on a share that has gone - finishes when the
+        share answers: what it wrote must not land then."""
+        import threading
+
+        target = tmp_path / "chapters.cue"
+        target.write_text("as it was")
+        cancel = threading.Event()
+        real = os.fsync
+
+        def stuck_until_let_go(fd):
+            cancel.set()            # Cancel pressed while the disk was writing
+            real(fd)
+
+        monkeypatch.setattr(os, "fsync", stuck_until_let_go)
+        with pytest.raises(atomic.CalledOff):
+            atomic.write_text(target, "late", cancel=cancel)
+        assert target.read_text() == "as it was"
+        assert leftovers(tmp_path) == []
+        part = atomic.temp_beside(target)
+        part.write_bytes(b"late")
+        with pytest.raises(atomic.CalledOff):
+            atomic.replace(part, target, cancel=cancel)
+        assert target.read_text() == "as it was" and not part.exists()
+
     def test_each_write_has_a_temp_file_of_its_own(self, tmp_path, monkeypatch):
         """Two writers of one file never share one temp file, as settings.json.tmp
         was: each truncated the other's."""

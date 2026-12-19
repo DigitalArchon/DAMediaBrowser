@@ -33,6 +33,21 @@ OWN = 0o600
 AS_A_NEW_FILE = None
 
 
+class CalledOff(Exception):
+    """A write whose `cancel` was set before its file was put in place: the temp
+    file is removed, and what was at the path is as it was. An export on a share
+    that stopped answering is let go of; should the share answer later, what it
+    was writing must not land then."""
+
+    def __init__(self, path) -> None:
+        super().__init__(f"{Path(path).name} wasn't saved: the save was called off")
+
+
+def _called_off(cancel, path) -> None:
+    if cancel is not None and cancel.is_set():
+        raise CalledOff(path)
+
+
 def umask() -> int:
     """This process's umask, as the kernel reports it, without setting it (os.umask
     can only be read by changing it, which another thread would see); 0o022 where
@@ -73,15 +88,17 @@ def temp_beside(path) -> Path:
     return Path(name)
 
 
-def replace(temp, path, mode=OWN) -> None:
+def replace(temp, path, mode=OWN, cancel=None) -> None:
     """`temp`, written whole, flushed to the disk and put in `path`'s place, and the
     folder flushed; `mode` its permissions (AS_A_NEW_FILE: the umask's). `temp` is
-    removed if any of it fails."""
+    removed if any of it fails - or if `cancel` (a threading.Event) is set by the
+    time it would be put in place (CalledOff)."""
     temp, path = Path(temp), Path(path)
     try:
         with open(temp, "rb+") as handle:
             os.fchmod(handle.fileno(), (0o666 & ~umask()) if mode is None else mode)
             os.fsync(handle.fileno())
+        _called_off(cancel, path)
         os.replace(temp, path)
     except BaseException:
         temp.unlink(missing_ok=True)
@@ -89,8 +106,9 @@ def replace(temp, path, mode=OWN) -> None:
     sync_folder(path.parent)
 
 
-def write_bytes(path, data: bytes, mode=OWN) -> None:
-    """`data` swapped in at `path` whole (see the module)."""
+def write_bytes(path, data: bytes, mode=OWN, cancel=None) -> None:
+    """`data` swapped in at `path` whole (see the module) - unless `cancel` is set by
+    the time it would be swapped in: then nothing at `path` changes (CalledOff)."""
     path = Path(path)
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=PART, dir=path.parent)
     temp = Path(name)
@@ -100,6 +118,7 @@ def write_bytes(path, data: bytes, mode=OWN) -> None:
             handle.flush()
             os.fchmod(handle.fileno(), (0o666 & ~umask()) if mode is None else mode)
             os.fsync(handle.fileno())
+        _called_off(cancel, path)
         os.replace(temp, path)
     except BaseException:
         temp.unlink(missing_ok=True)
@@ -107,12 +126,12 @@ def write_bytes(path, data: bytes, mode=OWN) -> None:
     sync_folder(path.parent)
 
 
-def write_text(path, text: str, mode=OWN) -> None:
+def write_text(path, text: str, mode=OWN, cancel=None) -> None:
     """`text`, as UTF-8 and with its line ends as they are, swapped in whole."""
-    write_bytes(path, text.encode("utf-8"), mode)
+    write_bytes(path, text.encode("utf-8"), mode, cancel)
 
 
-def write_json(path, data, mode=OWN) -> None:
+def write_json(path, data, mode=OWN, cancel=None) -> None:
     """`data` as JSON, as the app writes its files (indented, keys sorted),
     swapped in whole."""
-    write_text(path, json.dumps(data, indent=2, sort_keys=True), mode)
+    write_text(path, json.dumps(data, indent=2, sort_keys=True), mode, cancel)

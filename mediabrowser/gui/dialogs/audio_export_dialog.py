@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from mediabrowser.core import artwork, audio_export, disk, store, utils
-from mediabrowser.gui import exports, file_dialogs, plain
+from mediabrowser.gui import exports, file_dialogs, off_window, plain
 from mediabrowser.gui.worker import run_job
 
 # What was chosen last time: the folder, the format, Opus's bitrate and
@@ -191,7 +191,22 @@ class AudioExportDialog(QDialog):
         if not folder:
             self.status.setText("Choose a folder to save the songs to.")
             return
-        why = audio_export.refused_folder(folder, exports.library_roots())
+        songs = self.plan()
+        roots = exports.library_roots()
+        # The folder may be on a share that has gone: looked at off the GUI
+        # thread, and given up on if the share doesn't answer.
+        try:
+            why, there = off_window.run(
+                self, "Export Audio", "Looking at the folder…",
+                lambda cancel: disk.watched(
+                    folder, lambda _watch, _stop: (audio_export.refused_folder(folder, roots),
+                                                   audio_export.existing(songs)),
+                    cancel))
+        except off_window.Cancelled:
+            return
+        except (off_window.Busy, disk.ShareGone, OSError) as exc:
+            self.status.setText(f"Couldn't look at that folder: {exc}")
+            return
         if why:
             plain.warning(
                 self, "Export Audio",
@@ -204,9 +219,7 @@ class AudioExportDialog(QDialog):
             what = "Opus (libopus)" if fmt == audio_export.OPUS else "FLAC"
             self.status.setText(f"This computer's ffmpeg can't write {what}. Try the other format.")
             return
-        songs = self.plan()
         skip = False
-        there = audio_export.existing(songs)
         if there:
             box = QMessageBox(self)
             box.setWindowTitle("Export Audio")

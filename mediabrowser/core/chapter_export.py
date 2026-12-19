@@ -255,16 +255,21 @@ def refused_destination(path, fmt: str, library_roots) -> str | None:
     return None
 
 
-def export(video, fmt: str, path, library_roots=(), video_id: str = "") -> Path:
+def export(video, fmt: str, path, library_roots=(), video_id: str = "",
+           cancel=None) -> Path:
     """Write the video's chapters to `path` in `fmt`. Raises ExportError
-    when it mustn't be written there, OSError when it can't."""
+    when it mustn't be written there, OSError when it can't, and
+    atomic.CalledOff when `cancel` is set before the file is put in place.
+
+    It looks at the folder chosen, and writes there: off the GUI thread,
+    since it may be on a share that has gone (gui.exports)."""
     why = refused_destination(path, fmt, library_roots)
     if why:
         raise ExportError(f"Chapters can't be saved there: {why}.")
     target = Path(path).expanduser().resolve()
     text = render(video, fmt, video_id)
     # Written whole beside it and then put in its place (atomic), so a failure
-    # part way leaves whatever was there before; the permissions any new file of
-    # yours has.
-    atomic.write_text(target, text, mode=atomic.AS_A_NEW_FILE)
+    # part way leaves whatever was there before - as does a save called off
+    # meanwhile; the permissions any new file of yours has.
+    atomic.write_text(target, text, mode=atomic.AS_A_NEW_FILE, cancel=cancel)
     return target

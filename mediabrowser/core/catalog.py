@@ -124,10 +124,11 @@ def refused_destination(path, library_roots) -> str | None:
     return None
 
 
-def export(data: dict, path, library_roots=()) -> None:
+def export(data: dict, path, library_roots=(), cancel=None) -> None:
     """Write a catalog to a file, for importing on another device - never
     into a library (its own or any in `library_roots`), nor over a file
-    that isn't a catalog: CatalogError says why."""
+    that isn't a catalog: CatalogError says why. Nothing is put in place
+    once `cancel` is set (atomic.CalledOff)."""
     roots = [data["settings"].get("library_root"), *library_roots]
     refused = refused_destination(path, [root for root in roots if root])
     if refused:
@@ -142,7 +143,7 @@ def export(data: dict, path, library_roots=()) -> None:
         )
     out = dict(data, settings=settings, **{FORMAT_KEY: FORMAT})
     # A file for another device: the permissions any new file of yours has.
-    atomic.write_json(path, out, mode=atomic.AS_A_NEW_FILE)
+    atomic.write_json(path, out, mode=atomic.AS_A_NEW_FILE, cancel=cancel)
 
 
 def read(path) -> dict:

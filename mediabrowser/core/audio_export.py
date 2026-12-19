@@ -306,7 +306,12 @@ def export_song(video, song: Song, fmt: str, tags: Tags, *, cover: Path | None =
         _run(args, src, song.duration, cancel, progress_cb, beat)
         # Flushed to the disk and put in its place whole, the folder flushed after;
         # with the permissions any new file of yours has.
-        atomic.replace(partial, song.path, mode=atomic.AS_A_NEW_FILE)
+        # Not once Stop is pressed, though: a song finished on a share that
+        # stopped answering, and then let go of, must not land when it answers.
+        try:
+            atomic.replace(partial, song.path, mode=atomic.AS_A_NEW_FILE, cancel=cancel)
+        except atomic.CalledOff:
+            raise Cancelled("export cancelled") from None
     except BaseException:
         if partial.exists():
             partial.unlink()

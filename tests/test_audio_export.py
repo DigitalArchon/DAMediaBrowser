@@ -213,3 +213,32 @@ def test_the_dialog_refuses_a_library_folder(app, tmp_path, monkeypatch):
     dialog.start()
     assert warned and "never writes to" in warned[0]
     assert not dialog._running
+
+
+def test_a_folder_that_doesnt_answer_doesnt_hold_the_dialog(app, tmp_path, monkeypatch):
+    """The folder chosen is looked at off the GUI thread: on a share that has gone
+    the look waits, and Cancel gives the dialog back."""
+    import time
+
+    from mediabrowser.gui.dialogs import audio_export_dialog
+    from mediabrowser.gui.dialogs.audio_export_dialog import AudioExportDialog
+    from tests.test_exports_gui import _press_cancel_once_shown
+
+    release = threading.Event()
+
+    def waits(songs):
+        release.wait(5)
+        return []
+
+    monkeypatch.setattr(audio_export, "existing", waits)
+    monkeypatch.setattr(audio_export_dialog.exports, "library_roots", lambda: [])
+    dialog = AudioExportDialog(None, "vid", video(), [0])
+    dialog.folder.setText(str(tmp_path / "Phone"))
+    _press_cancel_once_shown(app)
+    start = time.monotonic()
+    try:
+        dialog.start()
+        assert time.monotonic() - start < 3, "the dialog was held"
+        assert not dialog._running
+    finally:
+        release.set()

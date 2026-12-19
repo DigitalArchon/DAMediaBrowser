@@ -111,3 +111,166 @@ def test_a_dvd_is_on_the_shelf_and_opens_like_any_video(window, tmp_path):
     dialog = ChaptersDialog(window, video, str(media))
     assert dialog.tabs.tabText(TAB_MENU) == MENU_TAB_DVD
     assert not dialog.tabs.isTabEnabled(TAB_MENU)
+
+
+# --- a save to a place that has stopped answering ---------------------------------
+
+
+def _wait_for(condition, seconds=10.0):
+    """Until `condition()` holds, the event loop running meanwhile."""
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end, "waited too long"
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
+def _press_cancel_once_shown(app):
+    """Cancel on the progress dialog, as soon as one is shown."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QProgressDialog, QPushButton
+
+    def look():
+        shown = [w for w in QApplication.topLevelWidgets()
+                 if isinstance(w, QProgressDialog) and w.isVisible()]
+        if shown:
+            shown[0].findChild(QPushButton).click()
+        else:
+            QTimer.singleShot(20, look)
+
+    QTimer.singleShot(20, look)
+
+
+@pytest.fixture
+def stuck_folder(monkeypatch):
+    """The folder chosen doesn't answer - a look at it waits, as on a share that
+    has gone - until `release` is set (or five seconds have passed)."""
+    import threading
+
+    release = threading.Event()
+    real = chapter_export.refused_destination
+
+    def waits(path, fmt, roots):
+        release.wait(5)
+        return real(path, fmt, roots)
+
+    monkeypatch.setattr(chapter_export, "refused_destination", waits)
+    yield release
+    release.set()
+
+
+def test_cancel_gives_the_window_back_and_the_save_never_lands(shelf, tmp_path, monkeypatch,
+                                                               stuck_folder, app):
+    import threading
+    import time
+
+    from mediabrowser.gui import exports
+
+    target = tmp_path / "out" / "chapters.cue"
+    target.parent.mkdir()
+    monkeypatch.setattr(exports.file_dialogs, "save_file_name",
+                        lambda *a, **k: (str(target), exports._filter(chapter_export.CUE)))
+    _press_cancel_once_shown(app)
+    start = time.monotonic()
+    shelf.export_chapters("a")
+    assert time.monotonic() - start < 3, "the window was held"
+    assert "cancelled" in shelf.status_label.text()
+
+    stuck_folder.set()          # the share answers after all
+    _wait_for(lambda: not any(t.name == "mediabrowser-user-file" and t.is_alive()
+                              for t in threading.enumerate()))
+    assert list(target.parent.iterdir()) == [], "nothing landed, nor was left half made"
+
+
+def test_a_save_to_a_share_that_stops_answering_is_given_up(shelf, tmp_path, monkeypatch,
+                                                           stuck_folder, app):
+    import time
+
+    from mediabrowser.core import disk
+    from mediabrowser.gui import exports, plain
+
+    target = tmp_path / "share" / "chapters.cue"
+    target.parent.mkdir()
+    real_remote = disk.remote
+    monkeypatch.setattr(disk, "remote", lambda path, mountinfo=None: (
+        str(path).startswith(str(tmp_path / "share")) or real_remote(path, mountinfo)))
+    monkeypatch.setattr(disk, "answers", lambda path, timeout=None: False)
+    monkeypatch.setattr(disk, "STALL_SECONDS", 0.3)
+    monkeypatch.setattr(disk, "WATCH_SECONDS", 0.05)
+    said = []
+    monkeypatch.setattr(plain, "critical", lambda _parent, title, text: said.append(text))
+    monkeypatch.setattr(exports.file_dialogs, "save_file_name",
+                        lambda *a, **k: (str(target), exports._filter(chapter_export.CUE)))
+    start = time.monotonic()
+    shelf.export_chapters("a")
+    assert time.monotonic() - start < 3
+    assert said and "isn't answering" in said[0]
+    stuck_folder.set()
+    time.sleep(0.3)
+    assert not target.exists()
+
+
+def test_export_catalog_cancelled_never_lands(shelf, tmp_path, monkeypatch, app):
+    import threading
+    import time
+
+    from mediabrowser.core import catalog
+    from mediabrowser.gui import file_dialogs
+
+    release = threading.Event()
+    real = catalog.refused_destination
+
+    def waits(path, roots):
+        release.wait(5)
+        return real(path, roots)
+
+    monkeypatch.setattr(catalog, "refused_destination", waits)
+    target = tmp_path / "out" / "catalog.json"
+    target.parent.mkdir()
+    monkeypatch.setattr(file_dialogs, "save_file_name", lambda *a, **k: (str(target), ""))
+    _press_cancel_once_shown(app)
+    start = time.monotonic()
+    try:
+        shelf.export_catalog()
+        assert time.monotonic() - start < 3, "the window was held"
+        assert "cancelled" in shelf.status_label.text()
+    finally:
+        release.set()
+    _wait_for(lambda: not any(t.name == "mediabrowser-user-file" and t.is_alive()
+                              for t in threading.enumerate()))
+    assert list(target.parent.iterdir()) == []
+
+
+def test_import_catalog_cancelled_reads_nothing_in(shelf, tmp_path, monkeypatch, app):
+    import threading
+    import time
+
+    from mediabrowser.core import catalog
+    from mediabrowser.gui import file_dialogs, plain
+
+    release = threading.Event()
+    asked_where = []
+    monkeypatch.setattr(plain, "warning", lambda *args: asked_where.append(args))
+
+    def read(path):
+        release.wait(5)
+        raise catalog.CatalogError("late")
+
+    monkeypatch.setattr(catalog, "read", read)
+    monkeypatch.setattr(file_dialogs, "open_file_name",
+                        lambda *a, **k: (str(tmp_path / "catalog.json"), ""))
+    monkeypatch.setattr(file_dialogs, "existing_directory",
+                        lambda *a, **k: asked_where.append(a) or "")
+    _press_cancel_once_shown(app)
+    start = time.monotonic()
+    try:
+        shelf.import_catalog()
+        assert time.monotonic() - start < 3, "the window was held"
+        assert "cancelled" in shelf.status_label.text()
+    finally:
+        release.set()
+    assert asked_where == []

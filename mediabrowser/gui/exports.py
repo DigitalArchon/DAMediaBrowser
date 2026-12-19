@@ -5,14 +5,19 @@
 The format follows the file type picked in the save dialog; where the
 last one was saved is remembered, so a run of videos goes to one folder.
 Nothing is ever saved into a library (core.chapter_export says why).
+
+The folder chosen may be on a network share, so it is looked at and written
+to off the GUI thread (gui.off_window), the work watched (disk.watched): a
+share that stops answering is given up on, and a save cancelled or given up
+on never lands later.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from mediabrowser.core import chapter_export, disk, store
-from mediabrowser.gui import file_dialogs, plain
+from mediabrowser.core import atomic, chapter_export, disk, store
+from mediabrowser.gui import file_dialogs, off_window, plain
 
 # Where exports went last, so the next starts there. An app setting.
 EXPORT_FOLDER_SETTING = "export_folder"
@@ -42,6 +47,23 @@ def library_roots() -> list[str]:
     return [known["root"] for known in store.list_libraries()]
 
 
+def save_to(parent, title: str, words: str, path, write):
+    """`write(cancel)` - which writes to the user's `path` and puts nothing in
+    place once `cancel` is set - off the GUI thread, watched: its result.
+    Raises off_window.Cancelled on Cancel, off_window.Busy while another is
+    under way, disk.ShareGone when the share stopped answering, and whatever
+    `write` raised."""
+    folder = str(Path(path).expanduser().parent)
+
+    def work(cancel):
+        try:
+            return disk.watched(folder, lambda _watch, stop: write(stop), cancel)
+        except atomic.CalledOff:
+            raise off_window.Cancelled() from None
+
+    return off_window.run(parent, title, words, work)
+
+
 def export_chapters(parent, video_id: str, video: dict) -> str | None:
     """Ask where, and save the video's chapters there. Returns what to say
     in the status bar, or None if nothing was saved."""
@@ -61,12 +83,20 @@ def export_chapters(parent, video_id: str, video: dict) -> str | None:
     )
     if chapter_export.format_for(path) != fmt:
         path += chapter_export.SUFFIXES[fmt]
+    roots = library_roots()
     try:
-        saved = chapter_export.export(video, fmt, path, library_roots(), video_id)
+        saved = save_to(
+            parent, "Export Chapters", f"Saving the chapters to {Path(path).name}…", path,
+            lambda cancel: chapter_export.export(video, fmt, path, roots, video_id,
+                                                 cancel=cancel))
+    except off_window.Cancelled:
+        return "Export Chapters cancelled - nothing was saved."
+    except off_window.Busy as exc:
+        return str(exc)
     except chapter_export.ExportError as exc:
         plain.warning(parent, "Export Chapters", str(exc))
         return None
-    except OSError as exc:
+    except (OSError, disk.ShareGone) as exc:
         plain.critical(parent, "Export failed", f"Couldn't write the chapters: {exc}")
         return None
     settings = store.load_app_settings()

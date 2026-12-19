@@ -3498,12 +3498,23 @@ class MainWindow(QMainWindow):
             return
         if Path(path).suffix.lower() != ".json":
             path += ".json"
+        from mediabrowser.gui import exports, off_window
+
+        roots = [known["root"] for known in store.list_libraries()]
+        # Off the GUI thread: the folder chosen may be on a share that has gone.
         try:
-            catalog.export(data, path, [known["root"] for known in store.list_libraries()])
+            exports.save_to(self, "Export Catalog", f"Saving the catalog to {Path(path).name}…",
+                            path, lambda cancel: catalog.export(data, path, roots, cancel=cancel))
+        except off_window.Cancelled:
+            self._set_status("Export Catalog cancelled - nothing was saved.")
+            return
+        except off_window.Busy as exc:
+            self._set_status(str(exc), "warning")
+            return
         except catalog.CatalogError as exc:
             plain.warning(self, "Export Catalog", str(exc))
             return
-        except OSError as exc:
+        except (OSError, disk.ShareGone) as exc:
             plain.critical(self, "Export failed", f"Couldn't write the catalog: {exc}")
             return
         self._set_status(f"Catalog of {len(data['videos'])} videos saved to {path}.")
@@ -3517,9 +3528,21 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
+        from mediabrowser.gui import off_window
+
+        # Off the GUI thread, watched: the file may be on a share that has gone.
         try:
-            incoming = catalog.read(path)
-        except catalog.CatalogError as exc:
+            incoming = off_window.run(
+                self, "Import Catalog", f"Reading {Path(path).name}…",
+                lambda cancel: disk.watched(path, lambda _watch, _stop: catalog.read(path),
+                                            cancel))
+        except off_window.Cancelled:
+            self._set_status("Import Catalog cancelled - nothing was changed.")
+            return
+        except off_window.Busy as exc:
+            self._set_status(str(exc), "warning")
+            return
+        except (catalog.CatalogError, disk.ShareGone) as exc:
             plain.warning(self, "Import Catalog", str(exc))
             return
         made_at = incoming["settings"]["library_root"]
