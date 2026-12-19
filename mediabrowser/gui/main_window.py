@@ -110,6 +110,9 @@ EXPORT_AUDIO_TIP = "Save songs as FLAC or Opus files in a folder outside the lib
 
 # Where the S key's screenshots go, in the Pictures folder.
 SCREENSHOT_FOLDER = "DA Media Browser"
+# How long a screenshot is waited for before it is given up on: Pictures may be
+# on a share, and one that has gone doesn't answer.
+SCREENSHOT_GIVE_UP_SECONDS = 15
 
 # In fullscreen, how often the pointer is looked at, and how long it must be
 # still before the transport bar gets out of the way.
@@ -225,6 +228,9 @@ class MainWindow(QMainWindow):
         self._skipped: list[str] = []
         # Videos being identified from their right-click menu.
         self._identifying_videos: set[str] = set()
+        # The screenshot being saved, if one is: its folder is looked at, and the
+        # picture written there, off the GUI thread.
+        self._screenshot_job = None
 
         self.shown = Shelf([self._startup_library()])
         known = {lib["root"] for lib in store.list_libraries()}
@@ -2285,20 +2291,55 @@ class MainWindow(QMainWindow):
         the screenshot folder."""
         if not self._video_playing_here():
             return
+        if self._screenshot_job is not None:
+            self._set_status("Still saving the last screenshot…", "warning")
+            return
         video = self.data["videos"].get(self.now_playing[0])
         name = video["display_name"] if video else "Screenshot"
         folder = self.player.screenshot_dir
-        try:
+        seconds = self._last_position or 0.0
+        player = self.player
+
+        # The folder is made and looked at, and mpv asked to write there, off the
+        # GUI thread: Pictures may be on a share, and one that has gone would hold
+        # the window. Watched (disk.watched), so a share that stops answering ends
+        # it; and given up on after SCREENSHOT_GIVE_UP_SECONDS whatever it's doing,
+        # nothing it says later is used.
+        def shoot(watch, _stop):
             folder.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            self._set_status(f"No screenshot: {exc}", "warning")
-            return
-        path = _unused_path(folder, name, self._last_position or 0.0)
-        if self.player.screenshot(path):
+            path = _unused_path(folder, name, seconds)
+            watch.beat(path.parent)
+            return path if player.screenshot(path) else None
+
+        token = object()
+
+        def ours() -> bool:
+            if self._screenshot_job is not token:
+                return False
+            self._screenshot_job = None
+            return True
+
+        def done(path) -> None:
+            if not ours():
+                return
+            if path is None:
+                self._set_status("mpv couldn't take a screenshot.", "warning")
+                return
             self._set_status(f"Screenshot saved to {path}")
             self.player.show_text("Screenshot saved")
-        else:
-            self._set_status("mpv couldn't take a screenshot.", "warning")
+
+        def failed(message: str) -> None:
+            if ours():
+                self._set_status(f"No screenshot: {message}", "warning")
+
+        def give_up() -> None:
+            if ours():
+                self._set_status(f"No screenshot: {folder} isn't answering.", "warning")
+
+        self._screenshot_job = token
+        self._jobs.append(run_job(self, lambda: disk.watched(str(folder), shoot),
+                                  on_done=done, on_failed=failed))
+        QTimer.singleShot(int(SCREENSHOT_GIVE_UP_SECONDS * 1000), self, give_up)
 
     def cycle_track(self, name: str) -> None:
         """Subtitles on or off, or the next subtitles or audio track, in the

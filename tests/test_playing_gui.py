@@ -549,9 +549,41 @@ class TestMpvKeysInTheApp:
         window.play_from("b", 0, audio_only=False)
         window._last_position = 75.0
         self._press(window, Qt.Key_S, "s")
+        _wait_for(lambda: "Screenshot saved" in window.status_label.text())
         [shot] = [c[1] for c in mpv.calls if c[0] == "screenshot"]
         assert shot == tmp_path / "shots" / "Ashgrove 1-15.png"
         assert str(shot) in window.status_label.text()
+
+    def test_a_pictures_folder_that_doesnt_answer_doesnt_hold_the_window(
+            self, playing, embeddable, tmp_path, monkeypatch):
+        import threading
+        import time
+
+        from mediabrowser.gui import main_window
+
+        window, mpv = playing
+        window.player.screenshot_dir = tmp_path / "shots"
+        release = threading.Event()
+        real = main_window._unused_path
+
+        def waits(folder, name, seconds):     # a look at a share that has gone
+            release.wait(5)
+            return real(folder, name, seconds)
+
+        monkeypatch.setattr(main_window, "_unused_path", waits)
+        monkeypatch.setattr(main_window, "SCREENSHOT_GIVE_UP_SECONDS", 0.3, raising=False)
+        window.play_from("b", 0, audio_only=False)
+        start = time.monotonic()
+        try:
+            window.take_screenshot()
+            assert time.monotonic() - start < 1, "the window was held"
+            _wait_for(lambda: "isn't answering" in window.status_label.text())
+        finally:
+            release.set()           # the share answers after all
+        _wait_for(lambda: [c for c in mpv.calls if c[0] == "screenshot"])
+        from mediabrowser.gui import worker
+        _wait_for(lambda: not worker._live)        # its answer delivered, and dropped
+        assert "isn't answering" in window.status_label.text(), "nothing late is used"
 
     def test_a_screenshot_never_overwrites_one(self, tmp_path):
         from mediabrowser.gui.main_window import _unused_path
@@ -696,3 +728,16 @@ class TestToolbarAndPanels:
         toggles["Queue"].trigger()
         assert not window.queue_dock.isHidden()
         assert "Libraries" in toggles
+
+
+def _wait_for(condition, seconds=10.0):
+    """Until `condition()` holds, the event loop running meanwhile."""
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end, "waited too long"
+        QApplication.processEvents()
+        time.sleep(0.01)
