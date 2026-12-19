@@ -242,3 +242,49 @@ def test_a_folder_that_doesnt_answer_doesnt_hold_the_dialog(app, tmp_path, monke
         assert not dialog._running
     finally:
         release.set()
+
+
+def test_ffmpegs_encoders_are_asked_once_and_a_timeout_isnt_kept(monkeypatch):
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(kwargs["timeout"])
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        return subprocess.CompletedProcess(argv, 0, " A..... flac  FLAC\n A..... libopus Opus\n")
+
+    monkeypatch.setattr(audio_export, "_encoders", None, raising=False)
+    monkeypatch.setattr(audio_export.procs, "run", run)
+    assert not audio_export.has_encoder(audio_export.FLAC), "ffmpeg didn't answer in time"
+    assert audio_export.has_encoder(audio_export.FLAC)
+    assert audio_export.has_encoder(audio_export.OPUS)
+    assert len(calls) == 2, "asked again after the timeout only"
+    assert max(calls) <= 5, "a short limit"
+
+
+def test_asking_ffmpeg_what_it_can_write_doesnt_hold_the_dialog(app, tmp_path, monkeypatch):
+    import time
+
+    from mediabrowser.gui.dialogs import audio_export_dialog
+    from mediabrowser.gui.dialogs.audio_export_dialog import AudioExportDialog
+    from tests.test_exports_gui import _press_cancel_once_shown
+
+    release = threading.Event()
+
+    def slow(fmt):                  # an ffmpeg starting from a cold disk
+        release.wait(5)
+        return True
+
+    monkeypatch.setattr(audio_export, "has_encoder", slow)
+    monkeypatch.setattr(audio_export, "encoders", lambda timeout=None: None, raising=False)
+    monkeypatch.setattr(audio_export_dialog.exports, "library_roots", lambda: [])
+    dialog = AudioExportDialog(None, "vid", video(), [0])
+    dialog.folder.setText(str(tmp_path / "Phone"))
+    _press_cancel_once_shown(app)
+    start = time.monotonic()
+    try:
+        dialog.start()
+        assert time.monotonic() - start < 3, "the dialog was held"
+        assert not dialog._running
+    finally:
+        release.set()

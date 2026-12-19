@@ -115,16 +115,39 @@ def existing(songs) -> list[Path]:
     return [song.path for song in songs if song.path.exists()]
 
 
+# How long ffmpeg is given to list its encoders: a moment, unless it is starting
+# from a cold disk.
+ENCODERS_SECONDS = 5
+_encoders: frozenset | None = None
+_encoders_lock = threading.Lock()
+
+
+def encoders(timeout: float = ENCODERS_SECONDS) -> frozenset | None:
+    """The encoders this machine's ffmpeg has, asked once and kept: they don't
+    change while the app runs. None when ffmpeg couldn't say in `timeout`
+    seconds (it is asked again next time). Never called on the GUI thread: the
+    Export Audio dialog asks as it opens, on a worker, and again off the GUI
+    thread when Export is pressed."""
+    global _encoders
+    with _encoders_lock:
+        if _encoders is not None:
+            return _encoders
+        try:
+            proc = procs.run(["ffmpeg", "-hide_banner", "-encoders"],
+                             capture_output=True, text=True, timeout=timeout,
+                             env=hostenv.host_env())
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        _encoders = frozenset(fields[1] for fields in
+                              (line.split() for line in proc.stdout.splitlines())
+                              if len(fields) > 1)
+        return _encoders
+
+
 def has_encoder(fmt: str) -> bool:
-    """Whether this machine's ffmpeg can write `fmt`."""
-    try:
-        proc = procs.run(["ffmpeg", "-hide_banner", "-encoders"],
-                              capture_output=True, text=True, timeout=20,
-                              env=hostenv.host_env())
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    name = "libopus" if fmt == OPUS else "flac"
-    return any(line.split()[1:2] == [name] for line in proc.stdout.splitlines())
+    """Whether this machine's ffmpeg can write `fmt` (encoders)."""
+    found = encoders()
+    return found is not None and ("libopus" if fmt == OPUS else "flac") in found
 
 
 # --- reading the video -------------------------------------------------------------

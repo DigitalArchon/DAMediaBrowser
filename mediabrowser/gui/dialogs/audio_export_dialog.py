@@ -170,6 +170,10 @@ class AudioExportDialog(QDialog):
         layout.addWidget(self.progress)
         layout.addWidget(self.status)
         layout.addWidget(self.buttons)
+        # Which formats this ffmpeg can write, asked now on a worker: the dialog is
+        # usable meanwhile, and the answer is there by the time Export is pressed.
+        self._jobs.append(run_job(self, audio_export.encoders, on_done=lambda _found: None,
+                                  on_failed=lambda _message: None))
 
     def fmt(self) -> str:
         return audio_export.FLAC if self.flac_radio.isChecked() else audio_export.OPUS
@@ -195,13 +199,14 @@ class AudioExportDialog(QDialog):
         roots = exports.library_roots()
         # The folder may be on a share that has gone: looked at off the GUI
         # thread, and given up on if the share doesn't answer.
+        fmt = self.fmt()
         try:
-            why, there = off_window.run(
+            why, there, can_write = off_window.run(
                 self, "Export Audio", "Looking at the folder…",
-                lambda cancel: disk.watched(
+                lambda cancel: (*disk.watched(
                     folder, lambda _watch, _stop: (audio_export.refused_folder(folder, roots),
                                                    audio_export.existing(songs)),
-                    cancel))
+                    cancel), audio_export.has_encoder(fmt)))
         except off_window.Cancelled:
             return
         except (off_window.Busy, disk.ShareGone, OSError) as exc:
@@ -214,8 +219,7 @@ class AudioExportDialog(QDialog):
                 "Choose a folder outside your libraries.",
             )
             return
-        fmt = self.fmt()
-        if not audio_export.has_encoder(fmt):
+        if not can_write:
             what = "Opus (libopus)" if fmt == audio_export.OPUS else "FLAC"
             self.status.setText(f"This computer's ffmpeg can't write {what}. Try the other format.")
             return
