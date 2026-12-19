@@ -101,7 +101,9 @@ ATTEMPT_SECONDS = 180
 # How long a request waits for another's attestation of the same model: as long as one
 # may take, and a little more.
 WAIT_BEHIND_SECONDS = ATTEMPT_SECONDS + 60
-PRIVATE_MODE_HOSTS = frozenset({"nano-gpt.com"})
+# NanoGPT's API answers at both: its own proxy's default is api.nano-gpt.com since
+# 0.2.33 (Dec 2026), and nano-gpt.com is the one for IPv6-only networks.
+PRIVATE_MODE_HOSTS = frozenset({"nano-gpt.com", "api.nano-gpt.com"})
 # How old a TEE/ model's attestation may grow, on the boot clock, before the next send
 # to it attests it again: an enclave restarted, moved or replaced since is found within
 # this, as the end-to-end encrypted one is within sealed.MAX_AGE_SECONDS.

@@ -877,6 +877,20 @@ class TestWhereItGoesInWords:
         assert ai.protection_label(tee) == "Privacy Mode: TEE gateway attested"
 
 
+class TestBothNanoGptAddresses:
+    @pytest.mark.parametrize("host", ["nano-gpt.com", "api.nano-gpt.com"])
+    def test_each_offers_private_mode_through_its_own_relay(self, host):
+        """NanoGPT's own proxy defaults to api.nano-gpt.com since 0.2.33: an address there
+        was refused every private/ model, though its relay is there too (SealedLore's)."""
+        url = f"https://{host}/api/v1/chat/completions"
+        assert private_ai.offers_private_mode(url)
+        assert sealed.relay_url(url) == f"https://{host}/api/v1/private/tinfoil"
+
+    def test_another_host_still_offers_none(self):
+        assert not private_ai.offers_private_mode("https://nano-gpt.com.example/api/v1")
+        assert not private_ai.offers_private_mode("https://x.api.nano-gpt.com/api/v1")
+
+
 class TestTheModelsOnOffer:
     def test_private_ones_first_priced_from_their_twins_and_able_to_see(self, monkeypatch):
         asked = []
