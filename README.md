@@ -712,7 +712,10 @@ instead, choose **Play Video in mpv's Own Window** — on every right-click
 menu, and on the arrow beside the detail page's **Play Video** — or untick
 the setting to make that the default (the menus then offer *Play Video in
 the App*). mpv's own window stays open from one video to the next. (On a desktop where the app runs on Wayland itself rather than
-XWayland, video always plays in mpv's own window.)
+XWayland, video always plays in mpv's own window.) On a computer with no GPU
+acceleration — a virtual machine, a remote desktop — mpv draws the video, in
+the app or in its own window, with the processor (a software renderer),
+which takes more of it.
 
 **The queue.** The whole queue plays as audio or as video: what starts it
 says which, and whatever is added after plays the same way. The

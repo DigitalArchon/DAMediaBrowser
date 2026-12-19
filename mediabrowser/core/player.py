@@ -35,6 +35,17 @@ CARRIED_SETTINGS = ("volume", "mute", "sub-visibility")
 CARRIED_TRACKS = ("aid", "sid")
 
 
+# mpv's GPU output turns down a software renderer by default and goes on to try
+# others, which on a computer with no GPU acceleration (a virtual machine, a
+# remote desktop) went wrong both ways the app plays video (seen with mpv 0.41 in
+# the lab's VMs): drawing into a window of ours, it settled on sdl, which can't
+# and opens a window of its own over the app, the app's video area left black;
+# in its own window on a Wayland desktop it aborted on the way (vo_x11_init's
+# assertion), and playback stopped. Every mpv the app starts accepts the software
+# renderer. A GPU, where there is one, is still the renderer used.
+SOFTWARE_RENDERER = ("--gpu-sw=yes",)
+
+
 def x11_environment(environ=None) -> dict:
     """mpv's environment for drawing into an X11 window of ours. On a
     Wayland desktop mpv otherwise picks its Wayland output first, which
@@ -119,6 +130,7 @@ class Player:
             config.MPV_BINARY, *target_args,
             f"--input-ipc-server={self._socket_path}",
             "--terminal=no",
+            *SOFTWARE_RENDERER,
             *extra,
         ]
         if self.screenshot_dir is not None:

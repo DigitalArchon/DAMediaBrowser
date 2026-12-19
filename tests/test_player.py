@@ -54,6 +54,16 @@ class TestEditing:
         player_module.Player().open_for_editing({"type": "file", "path": "/v.mkv"})
         assert not any(a.startswith("--wid") for a in launched[0])
 
+    def test_a_software_renderer_will_do(self, launched):
+        """Turned down where there was no GPU acceleration (the lab's VMs), mpv went
+        on to sdl, which opened a window of its own over the editor - and in its own
+        window on Wayland it aborted."""
+        player_module.Player().open_for_editing({"type": "file", "path": "/v.mkv"},
+                                                window_id=7)
+        player_module.Player().open_for_editing({"type": "file", "path": "/v.mkv"})
+        assert "--gpu-sw=yes" in launched[0], "in the editor"
+        assert "--gpu-sw=yes" in launched[1], "in its own window"
+
     def test_embedded_it_draws_through_x11_on_a_wayland_desktop(self, monkeypatch):
         envs = []
 
@@ -137,6 +147,15 @@ class TestCarryingOn:
         assert options["start"] == "142.500" and options["aid"] == "2"
         assert options["sid"] == "no", "subtitles off stays off"
         assert ["set_property", "aid", 2] not in calls, "a track only means anything in its file"
+
+    def test_a_session_takes_a_software_renderer(self, launched):
+        """Without, a computer with no GPU acceleration played the app's video in a
+        window of mpv's own (sdl), the app's video area black; and Pop Out, on
+        Wayland, ended in mpv aborting."""
+        player_module.Player().start_session(7)
+        player_module.Player().start_session(None)
+        assert "--wid=7" in launched[0] and "--gpu-sw=yes" in launched[0], "in the app"
+        assert "--gpu-sw=yes" in launched[1], "in its own window"
 
     def test_screenshots_go_to_the_folder_given(self, launched):
         p = player_module.Player()
