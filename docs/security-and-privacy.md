@@ -474,6 +474,47 @@ NEAR AI, 0G, Tinfoil's router — beside its mark: *✓ TEE, verified · run by 
   and the AI)* or *Identify (On This Computer)*, Romanise Titles, and Settings' List
   Models, Test and Check Attestation.
 
+## No telemetry
+
+DA Media Browser sends nothing about itself, how you use it, your computer or its errors
+to anyone: no usage statistics, no crash or error reports, no tracing or metrics, and
+nothing that libraries it uses would send on their own. The requests you do make go with
+a fixed `User-Agent: DigitalArchon`, never one naming the library, Python or their
+versions (`Python-urllib/3.12`, `python-httpx/0.28`, `python-requests/2.34`), and without
+the headers with which an SDK describes itself or your computer: Tinfoil's client's
+`Tinfoil-SDK` and `Tinfoil-SDK-Version` are taken off, and Sigstore's trust root is
+fetched with the same fixed name. MusicBrainz, its Cover Art Archive and setlist.fm are
+asked with the app's name, version and address, as their rules ask, which say nothing
+of your computer.
+
+- **Nothing can turn it on.** As it starts, before anything else, the app takes out of
+  its environment every variable that could switch telemetry on (`OTEL_*`,
+  `FASTAPI_OTEL_*`, `SENTRY_*`, `LOGFIRE_*`, `DD_*`, `NEW_RELIC_*`,
+  `ANTHROPIC_OPEN_TELEMETRY_*`, a `NODE_OPTIONS` or `PYTHONPATH` that loads a tracer, and
+  `SSLKEYLOGFILE`, with which TLS libraries write down the keys that open their encrypted
+  traffic), and sets the off switches libraries and programs honour (`OTEL_SDK_DISABLED`,
+  `DO_NOT_TRACK`, `DISABLE_TELEMETRY`, `PYDANTIC_DISABLE_PLUGINS` and others). mpv,
+  ffmpeg and ffprobe and the app's helpers inherit that. A distribution's crash reporter
+  (apport, ABRT) is taken off as Python's exception hook, and OpenTelemetry, where it is
+  installed at all, is held to its no-op parts.
+- **What it opens for you keeps your settings.** Your browser on a link and your file
+  manager on a folder are started with your environment as it was before the app changed
+  its own: an `OTEL_` setting you made for your own tools is yours.
+- **It refuses to run with telemetry code in it.** If something on your computer loads
+  telemetry code into every Python program (a `sitecustomize`, a `.pth` file,
+  `PYTHONPATH`), the app doesn't start, and says what it found.
+- **None is shipped.** No package that exists to send telemetry is in any of the app's
+  locks or in the AppImage: the build stops if one is.
+- **You can check.** `DAMediaBrowser-*.AppImage --check-telemetry` (or
+  `mediabrowser --check-telemetry` from source) says whether anything could send
+  telemetry, and what, without opening the window.
+
+What the app does contact without you pressing a button each time is in
+[The services it contacts](#the-services-it-contacts): the checks of a private or TEE
+model before a request, the model lists it reads to see whether a model can look at
+pictures, and covers for videos it has just identified, each only where Settings →
+Privacy allows it.
+
 ## What is kept on this computer
 
 | What | Where |

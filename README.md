@@ -955,7 +955,9 @@ package; without it, nothing is sent to one.
 ## What leaves this computer
 
 Only what is ticked in Settings → Privacy, and never anything about a
-video or library marked Private. [Security and privacy](docs/security-and-privacy.md)
+video or library marked Private. No telemetry of any kind: nothing about
+the app, how you use it, your computer or its errors, and nothing on the
+computer can switch any on; `--check-telemetry` says so, or what could. [Security and privacy](docs/security-and-privacy.md)
 goes through every service the app contacts, when and with what, the
 network rules, where keys and passwords are kept, and what the app can't
 protect you from.
