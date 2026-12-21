@@ -119,6 +119,8 @@ PRIVATE_MODE_ADVISORIES = {
     "pyasn1": ("0.6.5", "GHSA-2qm8-x737-gmw5"),
     "dnspython": ("2.9.2", "GHSA-vvf4-9x63-8xvv"),
     "urllib3": ("2.8.1", "GHSA-rhw4-jf8v-p749"),
+    "httpx2": ("2.18.0", "GHSA-9333-m6rv-gmq9"),
+    "httpcore2": ("2.18.0", "GHSA-9333-m6rv-gmq9, with the httpx2 that pins it"),
 }
 
 

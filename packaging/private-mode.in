@@ -46,3 +46,11 @@ urllib3>=2.8.1
 # author's other apps share, so that a relock can't stand still on an older one (Nov 14
 # 2026).
 cryptography>=50.0.2
+# httpx2 and httpcore2, the transport of the openai package tinfoil imports (its client
+# classes, which this app doesn't use: its requests go through httpx): 2.18.0 fixes a
+# Proxy-Authorization header kept on a redirect to another origin, lines buffered without
+# limit by iter_lines() and quadratic WebSocket reassembly (GHSA-5r6f-m46c-mphm,
+# GHSA-9333-m6rv-gmq9, GHSA-3w8q-h8jv-vvhw; published on the project's own repository,
+# Dec 2026). httpx2 pins its httpcore2, which is floored with it.
+httpx2>=2.18.0
+httpcore2>=2.18.0
