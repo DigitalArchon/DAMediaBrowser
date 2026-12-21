@@ -142,6 +142,33 @@ def test_no_advisory_the_private_mode_client_is_floored_for_is_undone():
         assert _version(pins[name]) >= _version(fixed), advisory
 
 
+def test_what_both_locks_pin_they_pin_at_one_version():
+    """The AppImage installs both into one Python and carries each package once
+    (build.sh stops if they part): a bump in one is a bump in the other."""
+    ours = _pins("packaging/appimage/requirements.txt")
+    theirs = _pins("packaging/private-mode.lock")
+    shared = ours.keys() & theirs.keys()
+    assert {"cryptography", "cffi", "pycparser"} <= shared
+    assert {name: ours[name] for name in shared} == {name: theirs[name] for name in shared}
+
+
+def test_the_appimage_carries_a_pyside6_from_before_6_12():
+    """6.12.0 drops a reference to None on every call that returns nothing, which aborts
+    Python 3.11, and deletes a widget twice at exit (SealedLore's finding, Dec 2026): the
+    AppImage stays on 6.11, its Qt and its bindings one release."""
+    pins = _pins("packaging/appimage/requirements.txt")
+    assert pins["pyside6-essentials"] == pins["shiboken6"]
+    assert _version(pins["pyside6-essentials"])[:2] == (6, 11)
+
+
+def test_the_private_mode_lock_keeps_the_sigstore_and_tuf_the_guard_rests_on():
+    """sdk_guard reaches into sigstore 4.5's and tuf 7.0's internals, and refuses to attest
+    on any other (Unguarded): a relock that moves either refuses every attestation."""
+    pins = _pins("packaging/private-mode.lock")
+    assert _version(pins["sigstore"])[:2] == (4, 5)
+    assert _version(pins["tuf"])[:2] == (7, 0)
+
+
 
 def test_the_build_uses_no_setuptools_an_advisory_names():
     """setuptools builds the app's own package for the AppImage (build-requirements.txt):
