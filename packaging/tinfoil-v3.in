@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Digital Archon
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Tinfoil's V3 attestation verifier, in a folder of its own: tinfoil 0.16.1 can't share a
+# process with the tinfoil 0.15.0 that nano-gpt's relay still needs (private-mode.lock), so
+# it is installed alone - opt/python3.12/tinfoil-v3 in the AppImage, the data folder's
+# tinfoil-v3 by tools/install-private-mode.sh from source - and its verifier runs in a
+# process of its own (mediabrowser/core/tinfoil_v3.py). Locked without its requirements
+# (lock-private-mode.sh's --no-deps): that process runs on Privacy Mode's own packages,
+# whose lock meets them (tests/test_tinfoil_v3.py).
+tinfoil==0.16.1

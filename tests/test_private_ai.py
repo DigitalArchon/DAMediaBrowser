@@ -1153,6 +1153,16 @@ class TestTheRealSealedClient:
         assert seen["body"]["reasoning_effort"] == "low", "GLM's spelling of it"
         assert seen["headers"][sealed.ENCLAVE_URL_HEADER] == "https://router-0.tinfoil.sh"
         assert ai.session_of(settings).last_receipt().state == private_ai.SEALED
+        # nano-gpt's relay seals with X25519, and says so wherever the seal is shown.
+        session = ai.session_of(settings)
+        assert session.attestation.sealing == "x25519"
+        assert session.attestation.headline == "End-to-end encrypted · X25519 only"
+        assert private_ai.receipt_label(session.last_receipt())[0] == \
+            "✓ end-to-end encrypted · X25519 only"
+        assert "sealed with X25519 (not post-quantum)" in session.last_receipt().detail
+        assert ai.protection_label(settings) == "Privacy Mode: end-to-end encrypted · X25519 only"
+        sent = [e for e in outbound.entries() if e.protection == outbound.SEALED][-1]
+        assert "sealed with X25519 (not post-quantum)" in sent.how
 
     def test_a_reply_not_marked_private_is_refused(self, endpoint):
         import httpx
@@ -2130,3 +2140,31 @@ class TestStopBeforeItGoes:
         outcome = self.run(ai_chapters, settings, cancel)
         assert len(sent) == 1, "the answer that isn't JSON isn't sent back to be fixed"
         assert isinstance(outcome, frames.Cancelled), outcome
+
+
+class TestTheSealingSuiteIsShown:
+    """Which suite a sealed request went with - post-quantum (Tinfoil's own API, V3) or
+    X25519 alone (nano-gpt's relay) - on the reply's mark, the attestation's headline and
+    What Was Sent, as SealedLore and DA Assistant show it (1cedde2)."""
+
+    def test_the_suffix_is_post_quantum_only_when_every_suite_was(self):
+        assert private_ai.suite_suffix("mlkem768-x25519") == " · post-quantum"
+        assert private_ai.suite_suffix("x25519") == " · X25519 only"
+        assert private_ai.suite_suffix("x25519", "mlkem768-x25519") == " · X25519 only"
+        assert private_ai.suite_suffix("", None) == ""
+
+    def test_a_reply_says_its_suite(self):
+        direct = private_ai.Receipt("glm-5-3", private_ai.E2EE, private_ai.SEALED,
+                                    "decrypted here", sealing="mlkem768-x25519")
+        assert private_ai.receipt_label(direct)[0] == "✓ end-to-end encrypted · post-quantum"
+        unnamed = private_ai.Receipt("x", private_ai.E2EE, private_ai.SEALED, "decrypted")
+        assert private_ai.receipt_label(unnamed)[0] == "✓ end-to-end encrypted"
+
+    def test_the_session_files_a_sealed_reply_under_its_attestations_suite(self):
+        session = PrivacySession(BASE, "k", "glm-5-3", kind=private_ai.E2EE,
+                                 service="tinfoil")
+        session.attestation = private_ai.Attestation(
+            model="glm-5-3", kind=private_ai.E2EE, sealing="mlkem768-x25519")
+        receipt = session.check_reply("c1")
+        assert (receipt.state, receipt.sealing) == (private_ai.SEALED, "mlkem768-x25519")
+        assert "sealed with ML-KEM-768 with X25519 (post-quantum)" in receipt.detail

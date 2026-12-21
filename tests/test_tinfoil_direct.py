@@ -1,22 +1,24 @@
 # SPDX-FileCopyrightText: 2026 Digital Archon
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tinfoil's own API, end-to-end encrypted (assistant/tinfoil_direct.py). Offline.
+"""Tinfoil's own API, end-to-end encrypted (mediabrowser/core/tinfoil_direct.py). Offline.
 
-The attestation runs Tinfoil's real SDK over a capture of Tinfoil's public bundle
-(tests/data/tinfoil/bundle.json: GET https://atc.tinfoil.sh/attestation, Nov 14 2026,
-keyless, from SealedLore): the SEV-SNP report verified against AMD's chain with the
-bundle's VCEK and the enclave certificate's binding, at the capture's moment; only
-Sigstore's check of the release (it needs Sigstore's TUF root, online) is stood in for.
-tests/data/tinfoil/models.json is GET https://inference.tinfoil.sh/v1/models the same
-day. A request goes through a mocked transport where EHBP's would be (the sealing itself
-is the SDK's, tested in test_privacy's Sealed); the TLS pin is checked against a real TLS
-server on this computer. Ported from SealedLore's tests/test_tinfoil_direct.py.
+The attestation is Tinfoil's V3 format: its document fetched from the endpoint's own host
+through a stand-in session (every request recorded), verified by a stand-in for
+tinfoil_v3.verify, and, where tinfoil 0.16.1 is installed (tools/install-private-mode.sh),
+by the real verifier over the document recorded from inference.tinfoil.sh on Dec 21 2026
+(tests/data/tinfoil/v3_document.json), as of when it was received. The runner itself is
+tested in test_tinfoil_v3. tests/data/tinfoil/models.json is GET
+https://inference.tinfoil.sh/v1/models (Nov 14 2026). A request goes through a mocked
+transport where EHBP's would be (the sealing itself is EHBP's, tested in test_private_ai's
+Sealed); the TLS pin is checked against a real TLS server on this computer. Ported from
+SealedLore's tests/test_tinfoil_direct.py.
 """
 
-import base64
 import datetime as dt
+import functools
 import json
 import os
+import shutil
 import socket
 import ssl
 import tempfile
@@ -27,29 +29,32 @@ from pathlib import Path
 from unittest import mock
 
 from mediabrowser.core import private_ai as privacy  # noqa: E402
-from mediabrowser.core import safejson, sealed, services, tinfoil_direct
+from mediabrowser.core import safejson, sealed, services, tinfoil_direct, tinfoil_v3
 from mediabrowser.core.netguard import Headers as CaseInsensitiveDict  # noqa: E402
 from mediabrowser.core.private_ai import ModelRetired, PrivacyError  # noqa: E402
 from mediabrowser.core.tinfoil_direct import (  # noqa: E402
-    ATC_URL,
     DIRECT_FIELDS,
     Listing,
     TinfoilDirectClient,
     TlsPin,
     TlsPinMismatch,
     chosen_effort,
-    direct_verify,
     listing_entries,
     spki_sha256,
+    v3_record,
+    v3_verify,
     within,
 )
 
 DATA = Path(__file__).resolve().parent / "data"
-BUNDLE = json.loads((DATA / "tinfoil" / "bundle.json").read_text(encoding="utf-8"))
 MODELS = json.loads((DATA / "tinfoil" / "models.json").read_text(encoding="utf-8"))
-RELEASE = json.loads((DATA / "tinfoil" / "router_release.json").read_text(encoding="utf-8"))
+CAPTURE = json.loads((DATA / "tinfoil" / "v3_capture.json").read_text(encoding="utf-8"))
+DOCUMENT = (DATA / "tinfoil" / "v3_document.json").read_bytes()
 ATTESTED_TLS_KEY = "e5db636af31d94d74871ab63d5e62ac2d34beab02032629dac2685149b7d99d7"
+# What the recorded V3 document binds (test_tinfoil_v3 checks it with the real verifier).
+RECORDED_TLS = "16ed4361bb04c43d56084d0c9554578858cc3a88be2ba2554d37e9e4235cd3b1"
 HOST = "inference.tinfoil.sh"
+ORIGIN = "https://inference.tinfoil.sh"
 SDK = sealed.available()[0]
 
 
@@ -80,11 +85,13 @@ class ListingSession:
         pass
 
 
-def verified(tls=ATTESTED_TLS_KEY, enclave=HOST):
+def verified(tls=ATTESTED_TLS_KEY, enclave=HOST, sealing=tinfoil_v3.X25519, expires=None):
     return sealed.Verified(hpke_public_key="ab" * 32, enclave=enclave, hardware="AMD SEV-SNP",
-                           measurement="07c3b78a", release_digest="cb88bff7" * 8,
-                           release_tag="v0.0.176", latest_release="", latest_checked=True,
-                           tls_public_key=tls)
+                           measurement="launch 07c3b78a", release_digest="cb88bff7" * 8,
+                           release_tag="v0.0.176", latest_release="", latest_checked=False,
+                           tls_public_key=tls, sealing=sealing,
+                           expires_at=expires or dt.datetime(2999, 1, 1,
+                                                             tzinfo=dt.UTC))
 
 
 def stream_body(text="Hello there."):
@@ -102,14 +109,14 @@ def direct(handler, verifier=None, listing=None, url=services.TINFOIL_BASE_URL,
     import httpx
     calls = {"verify": 0}
 
-    def verify(bundle, secret):
+    def verify(origin, secret):
         calls["verify"] += 1
-        calls["bundle"] = bundle
+        calls["origin"] = origin
         return (verifier or verified)()
 
     client = TinfoilDirectClient(
         url, "tk-test", key_saved_for=saved_for,
-        enclave=sealed.Enclave(ATC_URL, verifier=verify),
+        enclave=sealed.Enclave(ORIGIN, verifier=verify),
         transport_factory=lambda key, route: httpx.MockTransport(handler),
         listing=listing or Listing(services.TINFOIL_BASE_URL, session=ListingSession()))
     client.pin_for = lambda host, proof: (lambda name, info: None)
@@ -130,114 +137,266 @@ def read(client, payload=PAYLOAD, model="glm-5-3"):
     return result
 
 
+
 # ---- the attestation --------------------------------------------------------------------
 
-def verify_report():
-    from tinfoil.attestation.attestation import Document
-    from tinfoil.attestation.types import PredicateType
+class DocumentResponse:
+    """A streamed answer, as netguard's session gives one."""
 
-    report = BUNDLE["enclaveAttestationReport"]
-    document = Document(format=PredicateType(report["format"]), body=report["body"])
-    return document, document.verify(vcek_der=base64.b64decode(BUNDLE["vcek"]))
+    def __init__(self, status, body=b"", headers=None, pieces=None):
+        self.status_code = status
+        self.headers = CaseInsensitiveDict(headers or {})
+        self.body, self.pieces, self.closed = body, pieces, False
+
+    def iter_content(self, size):
+        if self.pieces is not None:
+            yield from self.pieces
+            return
+        for start in range(0, len(self.body), size):
+            yield self.body[start:start + size]
+
+    def close(self):
+        self.closed = True
 
 
-@unittest.skipUnless(SDK, "Tinfoil's client is not installed (tools/install-private-mode.sh)")
-class TheAttestation(unittest.TestCase):
+class DocumentSession:
+    """Tinfoil's host, as a requests-like Session answering every GET with `answer`,
+    each request recorded."""
+
+    def __init__(self, answer=None):
+        self.answer = answer or (lambda url: DocumentResponse(200, b"the document"))
+        self.asked = []
+
+    def get(self, url, headers=None, timeout=None, allow_redirects=True, stream=False,
+            **kwargs):
+        self.asked.append({"url": url, "headers": dict(headers or {}), "timeout": timeout,
+                           "allow_redirects": allow_redirects, "stream": stream, **kwargs})
+        return self.answer(url)
+
+    def close(self):
+        pass
+
+
+def facts(**changed):
+    """Facts as tinfoil_v3 reads them from its process's answer."""
+    said = {"tls_public_key_fp": ATTESTED_TLS_KEY, "hpke_public_key": "12" * 32,
+            "hpke_public_key_format": tinfoil_v3.X25519_FORMAT, "hpke_pq_public_key": "",
+            "code_digest": "ab" * 32, "code_tag": "v0.0.193",
+            "config_repo": tinfoil_v3.ROUTER_REPO, "platform": "sev-snp",
+            "measurement": {"launch": "cd" * 48},
+            "freshness_expires_at": "2999-01-01T00:00:00Z",
+            "verified_at": "2026-12-21T00:00:00Z",
+            "steps": [[layer, "passed"] for layer in tinfoil_v3.LAYERS]}
+    said.update(changed)
+    out = json.dumps({"verified": True, "tinfoil": tinfoil_v3.TINFOIL_VERSION,
+                      "facts": said}).encode()
+    return tinfoil_v3._answer(out, b"", 0, tinfoil_v3.ROUTER_REPO, None)
+
+
+def stand_in_folder(test):
+    """A folder that passes for tinfoil 0.16.1's (tinfoil_v3.folder_problem)."""
+    root = Path(tempfile.mkdtemp())
+    test.addCleanup(shutil.rmtree, root, ignore_errors=True)
+    folder = root / "tinfoil-v3"
+    (folder / "tinfoil" / "verifier").mkdir(parents=True)
+    (folder / "tinfoil" / "verifier" / "__init__.py").write_text("", encoding="utf-8")
+    info = folder / f"tinfoil-{tinfoil_v3.TINFOIL_VERSION}.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Name: tinfoil\n", encoding="utf-8")
+    return folder
+
+
+class TheV3Attestation(unittest.TestCase):
     def setUp(self):
+        self.folder = stand_in_folder(self)
+        self.checked = []
+
+    def verify(self, answer=None):
+        """A stand-in for tinfoil_v3.verify, each call recorded."""
+        def verify(document, nonce, folder, **kwargs):
+            self.checked.append({"document": document, "nonce": nonce, "folder": folder,
+                                 **kwargs})
+            if isinstance(answer, Exception):
+                raise answer
+            return answer or facts()
+        return verify
+
+    def attest(self, session=None, answer=None, folder=None):
+        return v3_verify(HOST, ORIGIN, "s" * 64, folder=folder or self.folder,
+                         session=session or DocumentSession(), verify=self.verify(answer))
+
+    def test_the_document_comes_from_the_endpoints_own_host_for_a_fresh_nonce_unkeyed(self):
+        session = DocumentSession()
+        proof = self.attest(session)
+        self.attest(session)
+        nonces = []
+        for asked, checked in zip(session.asked, self.checked):
+            url = asked["url"]
+            self.assertRegex(url, r"^https://inference\.tinfoil\.sh/\.well-known/"
+                                  r"tinfoil-attestation\?nonce=[0-9a-f]{64}$")
+            self.assertEqual(asked["headers"], tinfoil_v3.FETCH_HEADERS)
+            self.assertNotIn("Authorization", asked["headers"])
+            self.assertEqual((asked["allow_redirects"], asked["stream"]), (False, True))
+            self.assertEqual(asked["timeout"], tinfoil_direct.DOCUMENT_TIMEOUT_SECONDS)
+            self.assertEqual(checked["nonce"].hex(), url.rsplit("=", 1)[1])
+            self.assertEqual(checked["document"], b"the document")
+            # Its process gets none of this one's environment, and runs on Privacy
+            # Mode's own packages.
+            self.assertEqual(checked["environment"], {})
+            self.assertEqual(checked["paths"], sealed.client_folders())
+            nonces.append(checked["nonce"])
+        self.assertNotEqual(nonces[0], nonces[1])
+        self.assertEqual((proof.enclave, proof.tls_public_key, proof.hpke_public_key),
+                         (HOST, ATTESTED_TLS_KEY, "12" * 32))
+        self.assertEqual((proof.sealing, proof.release_tag, proof.hardware),
+                         (tinfoil_v3.X25519, "v0.0.193", "AMD SEV-SNP"))
+        self.assertEqual(proof.expires_at, dt.datetime(2999, 1, 1, tzinfo=dt.UTC))
+        self.assertEqual(proof.measurement, "launch " + "cd" * 48)
+
+    def test_nothing_else_is_contacted(self):
+        """No ATC, GitHub, AMD or Intel: the document carries its collateral, and the
+        "latest release" lookup is gone from this path."""
         import socket as sockets
 
-        import tinfoil.attestation.bundle
-        import tinfoil.client
-        import tinfoil.github
-
-        _document, verification = verify_report()
-        self.fetched = []
-        self.bundle = dict(BUNDLE)
-        test = self
-
-        class Reply:
-            status_code = 200
-
-            def raise_for_status(self):
-                return None
-
-            def json(self):
-                return test.bundle
-
-        def get(url, **_kwargs):
-            self.fetched.append(url)
-            return Reply()
-
-        def post(url, json=None, **_kwargs):
-            self.fetched.append(("POST", url, json))
-            return Reply()
-
         def nowhere(*_args, **_kwargs):
-            raise AssertionError("a router lookup, or plain urllib: never reached")
+            raise AssertionError("a connection besides the document's")
 
-        class Release:
-            tag, digest = RELEASE["tag_name"], BUNDLE["digest"]
+        with mock.patch.object(sockets.socket, "connect", nowhere), \
+                mock.patch.object(sockets, "create_connection", nowhere), \
+                mock.patch("urllib.request.urlopen", nowhere):
+            session = DocumentSession()
+            self.attest(session)
+        self.assertEqual(len(session.asked), 1)
+        source = Path(tinfoil_direct.__file__).read_text(encoding="utf-8")
+        for gone in ("atc.tinfoil.sh\"", "fetch_latest_release", "bundle_verify"):
+            self.assertNotIn(gone, source)
 
-        for target, name, value in (
-                (tinfoil.attestation.bundle, "requests", types.SimpleNamespace(get=get,
-                                                                               post=post)),
-                (sockets.socket, "connect", nowhere), (sockets, "create_connection", nowhere),
-                (tinfoil.client, "get_router_address", nowhere),
-                (tinfoil.client, "verify_attestation",
-                 lambda *a, **k: verification.measurement),
-                (tinfoil.github, "fetch_latest_release", lambda repo: Release()),
-                # This app has no proxy setting of its own to refuse around.
-                (sealed, "guard_sdk_requests", lambda *a, **k: [])):
-            patcher = mock.patch.object(target, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        patcher = mock.patch("urllib.request.urlopen", nowhere)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+    def test_without_the_verifier_nothing_is_fetched_and_it_says_what_to_run(self):
+        session = DocumentSession()
+        with self.assertRaises(PrivacyError) as caught:
+            self.attest(session, folder=self.folder.parent / "nowhere")
+        said = str(caught.exception)
+        for words in ("V3 verifier (tinfoil 0.16.1) is not installed",
+                      "tools/install-private-mode.sh", "Nothing was sent",
+                      "nothing falls back to the older attestation"):
+            self.assertIn(words, said)
+        self.assertEqual((session.asked, self.checked), ([], []))
+        with mock.patch.dict(os.environ, {tinfoil_direct.FOLDER_VARIABLE: str(self.folder)}):
+            self.assertEqual(tinfoil_direct.verifier_folder(), self.folder)
 
-    def test_the_captured_bundle_binds_the_tls_key_the_pin_checks(self):
-        from cryptography import x509
-        from cryptography.hazmat.primitives.serialization import Encoding
-        from tinfoil.attestation.bundle import verify_certificate
+    def test_a_document_that_does_not_hold_is_refused_and_says_why(self):
+        for error, words in (
+                (tinfoil_v3.Rejected("envelope: challenge nonce does not match", "envelope"),
+                 r"attestation was refused \(envelope: challenge nonce"),
+                (tinfoil_v3.RunnerFailed("it didn't finish within 30 s, and was stopped"),
+                 "could not be checked: its verifier it didn't finish within 30 s"),
+                (tinfoil_v3.NotInstalled("it ran tinfoil 0.15.0, not 0.16.1"),
+                 r"is not installed \(it ran tinfoil 0.15.0")):
+            with self.subTest(error=type(error).__name__), \
+                    self.assertRaisesRegex(PrivacyError, words + ".*[Nn]othing was sent"):
+                self.attest(answer=error)
 
-        document, verification = verify_report()
-        self.assertEqual(verification.public_key_fp, ATTESTED_TLS_KEY)
-        self.assertEqual(verify_certificate(BUNDLE["enclaveCert"], HOST, document,
-                                            verification.hpke_public_key),
-                         verification.hpke_public_key)
-        certificate = x509.load_pem_x509_certificate(BUNDLE["enclaveCert"].encode())
-        self.assertEqual(spki_sha256(certificate.public_bytes(Encoding.DER)),
-                         ATTESTED_TLS_KEY)
+    def test_the_fetch_follows_no_redirect_and_reads_only_so_far(self):
+        for response, words in (
+                (DocumentResponse(307, headers={"location": "https://elsewhere.example/a"}),
+                 r"redirected \(HTTP 307\) to https://elsewhere\.example/a.*nothing was "
+                 r"sent"),
+                (DocumentResponse(500, b"down"), "answered HTTP 500; nothing was sent"),
+                (DocumentResponse(200, pieces=[b"x" * (1024 * 1024)] * 5),
+                 "larger than 4096 KB; nothing was sent")):
+            with self.subTest(status=response.status_code), \
+                    self.assertRaisesRegex(PrivacyError, words):
+                self.attest(DocumentSession(lambda url, response=response: response))
+            self.assertTrue(response.closed)
+        self.assertEqual(self.checked, [])
+        with self.assertRaisesRegex(PrivacyError, "https"):
+            v3_verify(HOST, "http://inference.tinfoil.sh", "s", folder=self.folder,
+                      session=DocumentSession(lambda url: self.fail("fetched over http")),
+                      verify=self.verify())
 
-    def test_direct_attestation_takes_atcs_bundle_and_never_looks_a_router_up(self):
-        proof = direct_verify(HOST, ATC_URL, "s" * 64)
-        self.assertEqual(self.fetched, [("POST", ATC_URL + "/attestation",
-                                         {"enclaveUrl": f"https://{HOST}"})])
-        self.assertEqual((proof.enclave, proof.tls_public_key), (HOST, ATTESTED_TLS_KEY))
-        attestation = sealed.attestation_for("glm-5-3", proof, service="tinfoil")
+    @unittest.skipUnless(SDK, "Tinfoil's client is not installed (tools/install-private-mode.sh)")
+    def test_the_post_quantum_key_is_sealed_to_where_the_document_offers_it(self):
+        try:
+            from ehbp.xwing import XWingPrivateKey
+            xwing = XWingPrivateKey(os.urandom(32)).to_public_bytes().hex()
+        except Exception:
+            self.skipTest("tinfoil-ehbp 0.8.0 with ML-KEM is not installed here")
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        x25519 = X25519PrivateKey.generate().public_key().public_bytes_raw().hex()
+        proof = self.attest(answer=facts(hpke_public_key=x25519, hpke_pq_public_key=xwing))
+        self.assertEqual((proof.hpke_public_key, proof.sealing),
+                         (xwing, tinfoil_v3.MLKEM768_X25519))
+
+    def test_the_record_says_what_was_checked(self):
+        """The release, the hardware, when it was checked here and until when it holds,
+        and the suite: the window's banner, its Details and Settings' check show it."""
+        expires = dt.datetime(2026, 12, 26, 20, 19, 30, tzinfo=dt.UTC)
+        attestation = v3_record("Tinfoil::glm-5-3", verified(
+            sealing=tinfoil_v3.MLKEM768_X25519, expires=expires))
         self.assertEqual((attestation.kind, attestation.service, attestation.release,
-                          attestation.hardware),
-                         (privacy.E2EE, "tinfoil", "v0.0.176", "AMD SEV-SNP"))
-        self.assertIn("Tinfoil's router enclave at inference.tinfoil.sh",
-                      privacy.what_was_attested(attestation))
+                          attestation.sealing, attestation.holds_until),
+                         (privacy.E2EE, "tinfoil", "v0.0.176", tinfoil_v3.MLKEM768_X25519,
+                          "2026-12-26 20:19 UTC"))
+        self.assertEqual(attestation.headline, "End-to-end encrypted · post-quantum")
+        self.assertEqual(attestation.fell_short, [])
+        for words in ("Tinfoil's V3 attestation, checked on this computer by tinfoil 0.16.1",
+                      "holds until 2026-12-26 20:19 UTC",
+                      "sealed with ML-KEM-768 with X25519 (post-quantum)", "AMD SEV-SNP",
+                      "v0.0.176"):
+            self.assertIn(words, attestation.detail)
+        what = privacy.what_was_attested(attestation)
+        for words in ("Tinfoil's V3 attestation, checked on this computer",
+                      "holds until 2026-12-26 20:19 UTC", "v0.0.176",
+                      "ML-KEM-768 with X25519 (post-quantum)",
+                      "pinned to its attested TLS key"):
+            self.assertIn(words, what)
+        x25519 = v3_record("Tinfoil::glm-5-3", verified())
+        self.assertEqual(x25519.headline, "End-to-end encrypted · X25519 only")
 
-    def test_a_bundle_for_another_host_is_refused(self):
-        with self.assertRaisesRegex(PrivacyError, "attestation is for inference.tinfoil.sh, "
-                                                  "not router-0"):
-            direct_verify("router-0.tinfoil.sh", ATC_URL, "s" * 64)
-        self.bundle["domain"] = "evil.example"
-        with self.assertRaisesRegex(ValueError, "not valid for domain"):
-            direct_verify("evil.example", ATC_URL, "s" * 64)
+    def test_an_attestation_is_reused_no_later_than_its_own_deadline(self):
+        """Nor longer than sealed.MAX_AGE_SECONDS, whichever comes first."""
+        now = [dt.datetime(2026, 12, 21, 20, 0, tzinfo=dt.UTC)]
+        clock = [0.0]
+        made = []
+
+        def attest(origin, secret):
+            made.append(origin)
+            return verified(expires=now[0] + dt.timedelta(minutes=2))
+
+        enclave = sealed.Enclave(ORIGIN, verifier=attest, clock=lambda: clock[0],
+                                 wall=lambda: now[0])
+        first = enclave.current()
+        self.assertIs(enclave.current(), first)
+        now[0] += dt.timedelta(minutes=3)               # past its deadline, under 5 min
+        clock[0] += 3 * 60
+        second = enclave.current()
+        self.assertIsNot(second, first)
+        clock[0] += sealed.MAX_AGE_SECONDS              # within its deadline, too old
+        self.assertIsNot(enclave.current(), second)
+        self.assertEqual(len(made), 3)
+
+    @unittest.skipIf(tinfoil_v3.folder_problem(tinfoil_direct.verifier_folder()),
+                     "tinfoil 0.16.1 is not installed here (tools/install-private-mode.sh)")
+    def test_the_recorded_document_attests_with_the_real_verifier(self):
+        """The whole path but the network: the recorded document served for its nonce,
+        verified as of when it was received by tinfoil 0.16.1 on Privacy Mode's packages;
+        the key it binds is the one the pin will hold the connection to."""
+        received = dt.datetime.fromisoformat(CAPTURE["received_at"])
+        session = DocumentSession(lambda url: DocumentResponse(200, DOCUMENT))
+        with mock.patch.object(tinfoil_v3, "new_nonce",
+                               lambda: bytes.fromhex(CAPTURE["nonce"])):
+            proof = v3_verify(HOST, ORIGIN, "s", session=session,
+                              verify=functools.partial(tinfoil_v3.verify, at=received))
+        self.assertEqual((proof.tls_public_key, proof.release_tag, proof.hardware),
+                         (RECORDED_TLS, "v0.0.193", "AMD SEV-SNP"))
+        self.assertEqual(proof.expires_at,
+                         dt.datetime(2026, 12, 26, 20, 19, 30, tzinfo=dt.UTC))
+        if SDK:
+            self.assertEqual(proof.sealing, tinfoil_v3.MLKEM768_X25519)
+        self.assertEqual(TlsPin(HOST, proof.tls_public_key).expected, RECORDED_TLS)
 
 
-class AttestingHoldsItsWords(unittest.TestCase):
-    def test_an_attestation_naming_no_tls_key_is_refused(self):
-        with self.assertRaisesRegex(PrivacyError, "no TLS key"):
-            direct_verify(HOST, ATC_URL, "s", verify=lambda *a, **k: verified(tls=""))
-        with self.assertRaisesRegex(PrivacyError, "not inference.tinfoil.sh"):
-            direct_verify(HOST, ATC_URL, "s",
-                          verify=lambda *a, **k: verified(enclave="router-0.tinfoil.sh"))
-
+class TheWholeAttemptHasItsTime(unittest.TestCase):
     def test_the_whole_attempt_has_its_time(self):
         release = threading.Event()
 
@@ -268,7 +427,7 @@ class OneRequest(unittest.TestCase):
         client, calls = direct(handler)
         result = read(client)
         self.assertEqual(result["text"], "Hello there.")
-        self.assertEqual(calls["bundle"], ATC_URL)
+        self.assertEqual(calls["origin"], ORIGIN)
         request = seen[0]
         self.assertEqual(str(request.url), "https://inference.tinfoil.sh/v1/chat/completions")
         self.assertEqual(request.headers["authorization"], "Bearer tk-test")
@@ -372,7 +531,7 @@ class OneRequest(unittest.TestCase):
             with self.subTest(url=url, saved=saved), \
                     self.assertRaisesRegex(PrivacyError, why):
                 TinfoilDirectClient(url, "tk-test", key_saved_for=saved,
-                                    enclave=sealed.Enclave(ATC_URL, verifier=verified))
+                                    enclave=sealed.Enclave(ORIGIN, verifier=verified))
 
     def test_an_address_typed_any_way_is_tinfoils_own_api(self):
         for typed in ("https://inference.tinfoil.sh", "https://inference.tinfoil.sh/v1/",
@@ -380,7 +539,7 @@ class OneRequest(unittest.TestCase):
                       "https://inference.tinfoil.sh./v1"):
             with self.subTest(typed=typed):
                 client = TinfoilDirectClient(typed, "tk-test",
-                                             enclave=sealed.Enclave(ATC_URL,
+                                             enclave=sealed.Enclave(ORIGIN,
                                                                     verifier=verified))
                 self.assertEqual(client.endpoint,
                                  "https://" + client.host + "/v1/chat/completions")

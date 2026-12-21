@@ -413,6 +413,13 @@ class Attestation:
     # What the sealed client attested (sealed.Verified). Nothing is sealed to it until
     # the session has accepted this attestation and handed it back (_accept).
     proof: object = field(default=None, repr=False, compare=False)
+    # The suite a request is sealed with (tinfoil_v3.py: "x25519", nano-gpt's relay's,
+    # or "mlkem768-x25519", post-quantum, Tinfoil's own V3); "" for one EHBP does not
+    # seal (Chutes').
+    sealing: str = ""
+    # Until when Tinfoil's V3 attestation vouches for the key, as it says ("2026-12-26
+    # 20:19 UTC"); "" for any other.
+    holds_until: str = ""
 
     @property
     def headline(self):
@@ -420,7 +427,7 @@ class Attestation:
             # Chutes' is always partial, and says what it lacks.
             if self.shortfalls:
                 return f"End-to-end encrypted ({', '.join(self.shortfalls)})"
-            return "End-to-end encrypted"
+            return "End-to-end encrypted" + suite_suffix(self.sealing)
         # What was attested, not only that something was: RedPill's gateway is not the
         # machine that runs the model (what_was_attested). From SealedLore (Nov 11 2026).
         what = "TEE gateway attested" if self.attested == "gateway" else "TEE attested"
@@ -445,6 +452,28 @@ class Attestation:
         return found
 
 
+# The suites a request is sealed with, by tinfoil_v3.py's names and in its words (held
+# equal to them by tests/test_tinfoil_v3.py). Not imported from it: it needs Python 3.11
+# (datetime.UTC), as Tinfoil's clients do, and the app itself starts on 3.10 too.
+X25519, MLKEM768_X25519 = "x25519", "mlkem768-x25519"
+SUITE_WORDS = {MLKEM768_X25519: "ML-KEM-768 with X25519 (post-quantum)",
+               X25519: "X25519 (not post-quantum)"}
+# How a mark or a headline names it.
+SUITE_LABELS = {MLKEM768_X25519: "post-quantum", X25519: "X25519 only"}
+
+
+def suite_suffix(*suites):
+    """" · post-quantum" when every suite named is ML-KEM-768 with X25519, " · X25519
+    only" when any is X25519 alone, and "" when none is named (a seal not EHBP's, or one
+    from before the suite was recorded)."""
+    named = {suite for suite in suites if suite}
+    if not named:
+        return ""
+    if named == {MLKEM768_X25519}:
+        return " · " + SUITE_LABELS[MLKEM768_X25519]
+    return " · " + SUITE_LABELS.get(X25519) if X25519 in named else ""
+
+
 def what_was_attested(attestation, clear=True):
     """What a TEE/ attestation that held was of, and what it leaves to someone's word,
     said plainly: by Settings' Check Attestation, in the details of a session
@@ -463,6 +492,21 @@ def what_was_attested(attestation, clear=True):
         # Tinfoil's own API and Chutes' end-to-end encryption say what they attested,
         # and what is someone's word (SealedLore's design, e2ee-providers.md 1.5, 2.5).
         # nano-gpt's Private Mode, as before, nothing here: the banner says it.
+        if attestation.service == "tinfoil" and attestation.holds_until:
+            # Tinfoil's V3 attestation (tinfoil_direct.py).
+            when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(attestation.checked_at))
+            return (f"Attested: Tinfoil's router enclave at {attestation.enclave}, "
+                    f"running tinfoilsh/confidential-model-router {attestation.release}, "
+                    f"built from its public source by its release workflow (the build's "
+                    f"Sigstore record), measured by {attestation.hardware or 'its hardware'}"
+                    f": Tinfoil's V3 attestation, checked on this computer ({when} UTC), "
+                    f"holds until {attestation.holds_until}. Your text is sealed on this "
+                    f"computer to that enclave's key, "
+                    f"{SUITE_WORDS.get(attestation.sealing, attestation.sealing)}, over a "
+                    f"connection pinned to its attested TLS key. Tinfoil sees your "
+                    f"account, the model, timing, sizes and cost, never the text. That the "
+                    f"router hands your request only to attested model enclaves is the "
+                    f"router's published code, not checked by this app.")
         if attestation.service == "tinfoil":
             return (f"Attested: Tinfoil's router enclave at {attestation.enclave}, "
                     f"running tinfoilsh/confidential-model-router {attestation.release} "
@@ -609,6 +653,8 @@ class Receipt:
     doubted: bool = False
     # Who ran its model, where Settings asked (TeeUpstream, TeeClient.served_by), else None.
     upstream: object = None
+    # The suite an end-to-end encrypted request was sealed with (Attestation.sealing).
+    sealing: str = ""
 
 
 def _json(value):
@@ -2253,13 +2299,17 @@ class PrivacySession:
         less than a verified one where the attested keys were to sign it (_signs):
         a record that could not be read, or whose text could not be compared."""
         if self.kind == E2EE:
+            # The suite it was sealed with, said beside it (DA Assistant's 1cedde2).
+            sealing = getattr(self.attestation, "sealing", "") or ""
             receipt = Receipt(self.model, E2EE, SEALED, {
                 "chutes": "decrypted here, each piece in its counted place; only the "
                           "attested Chutes instance could have sealed it",
                 "tinfoil": "decrypted here; only Tinfoil's attested router could have "
                            "sealed it"}.get(getattr(self, "service", ""),
                                             "decrypted here; only the attested enclave "
-                                            "could have sealed it"))
+                                            "could have sealed it")
+                + (f"; sealed with {SUITE_WORDS.get(sealing, sealing)}" if sealing else ""),
+                sealing=sealing)
         elif self._tee is None:
             receipt = Receipt(self.model, TEE, UNCHECKED,
                               "the enclave had not been attested")
@@ -2471,7 +2521,7 @@ def receipt_label(receipt):
     if receipt is None:
         return "", OK
     if receipt.state == SEALED:
-        return "✓ end-to-end encrypted", OK
+        return "✓ end-to-end encrypted" + suite_suffix(receipt.sealing), OK
     # Who ran the model, where Settings asked and the lookup named one: beside a mark its
     # receipt held under, the only marks a name rests on (SealedLore 44e145d).
     upstream = getattr(receipt, "upstream", None)

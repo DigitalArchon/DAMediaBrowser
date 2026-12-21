@@ -7,7 +7,9 @@ is made in the canonical copy first, then carried here.
 - dcap.py, nras.py and ethsig.py are DA Toolkit's (src/datoolkit/llm/), line for line but
   their module docstring, their imports, and the HTTP call: netguard's Session where DA
   Toolkit has its httpx client (TOOLKIT_TRANSPORT, every word of it listed).
-- sdk_guard.py is SealedLore's (providers/sdk_guard.py), but its docstring and imports.
+- sdk_guard.py and tinfoil_v3.py are SealedLore's (providers/sdk_guard.py, and
+  providers/tinfoil_v3.py, Tinfoil's V3 verifier's runner), but their docstrings and
+  imports.
 - sealed.py and private_ai.py's TEE part are DA Assistant's (assistant/sealed.py and
   privacy.py), but their imports, the transport (netguard's Session for DA Assistant's
   requests session), and the app's own hooks: what this app has that DA Assistant has
@@ -24,7 +26,9 @@ is made in the canonical copy first, then carried here.
   difference listed). They import nothing of this app's but what DA Assistant has too.
 
 Each is skipped where the canonical copy's repository is not beside this one. DA
-Assistant's is its working tree, or the commit DA_ASSISTANT_REF names.
+Assistant's is its working tree, or the commit DA_ASSISTANT_REF names; SealedLore's, its
+working tree or the commit SEALEDLORE_REF names (while either is being changed, and this
+app copies a commit of it).
 """
 
 from __future__ import annotations
@@ -111,8 +115,8 @@ SEALED_HOOKS = (
      '        raise PrivacyError(f"the proxy set in Settings cannot be used, and nothing goes "\n'
      '                           f"around it: {refused}")\n'
      "\n\n", ""),
-    ("    own (SealedLore, Nov 15 2026).\"\"\"\n    _around_the_proxy()\n",
-     "    own (SealedLore, Nov 15 2026).\"\"\"\n"),
+    ("    enclaveUrl); without one, the service's default bundle.\"\"\"\n    _around_the_proxy()\n",
+     "    enclaveUrl); without one, the service's default bundle.\"\"\"\n"),
     ("    from tinfoil.github import fetch_latest_release\n    proxy.let_tuf_use_socks()\n",
      "    from tinfoil.github import fetch_latest_release\n"),
     ('    if "TUF" not in str(error) or not proxy.in_use():',
@@ -130,6 +134,7 @@ SEALED_HOOKS = (
     ("        another private/ model of the conversation - went out sealed to an enclave",
      "        another private/ model of the operation - went out sealed to an enclave"),
     ("        if proxy.refusal():\n            return []\n", ""),
+    ("    return os.path.dirname(vendored.USER_DIR)", "    return os.path.dirname(vendored.user_dir())"),
     ("models.private_list_url(", "private_list_url("),
     ("models.private_ids_in(", "private_ids_in("),
     ("models.offered(", "offered("),
@@ -189,6 +194,11 @@ CORE_HOOKS = {
         # requests is not in this app's own environment.
         ("    import requests\n    return netguard.RequestError",
          "    return netguard.RequestError"),
+        # The environment variable that names the V3 verifier's folder is this app's own.
+        ("# its own folder. (This app's own name: DA Media Browser's copy names its own.)\n"
+         'FOLDER_VARIABLE = "DA_ASSISTANT_TINFOIL_V3"',
+         "# its own folder. (This app's own name: DA Assistant's copy names its own.)\n"
+         'FOLDER_VARIABLE = "DA_MEDIA_BROWSER_TINFOIL_V3"'),
         ("        route = proxy.for_url(self.endpoint)",
          "        route = netguard.env_proxy_for(self.endpoint)"),
         # No proxy set in Settings here to refuse around (sealed.py's _around_the_proxy
@@ -206,7 +216,9 @@ CORE_HOOKS = {
 # This app's modules a shared one may import: DA Assistant has each (private_ai is its
 # privacy.py), or they are the shared modules themselves.
 CORE_OWN = {"netguard", "safejson", "private_ai", "dcap", "sealed", "services", "levels",
-            "chutes_e2ee", "chutes"}
+            "chutes_e2ee", "chutes",
+            # SealedLore's canonical module, which DA Assistant carries too.
+            "tinfoil_v3"}
 CORE_OUTSIDE = {"cryptography", "httpx", "ehbp", "tinfoil"}
 # private_ai.py's TEE part: the constants, and what attests and checks (DA Assistant's
 # privacy.py between the same markers). The rest - who may run, the session, the marks -
@@ -271,6 +283,17 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def sealedlores(name: str) -> str:
+    """SealedLore's copy of `name`: its working tree's, or the commit SEALEDLORE_REF
+    names."""
+    ref = os.environ.get("SEALEDLORE_REF", "").strip()
+    if not ref:
+        return read(SEALEDLORE / name)
+    return subprocess.run(["git", "-C", str(SEALEDLORE), "show",
+                           f"{ref}:src/sealedlore/providers/{name}"],
+                          check=True, capture_output=True, text=True).stdout
+
+
 def assistants(name: str) -> str:
     """DA Assistant's copy of `name`: its working tree's, or - while that is being changed
     and this app copies a commit of it - the commit DA_ASSISTANT_REF names."""
@@ -289,9 +312,9 @@ def test_the_verifiers_are_da_toolkits_copy(name):
 
 
 @pytest.mark.skipif(not SEALEDLORE.is_dir(), reason="SealedLore's repository isn't beside this one")
-def test_the_sdk_guard_is_sealedlores_copy():
-    same(comparable(read(HERE / "sdk_guard.py")), comparable(read(SEALEDLORE / "sdk_guard.py")),
-         "sdk_guard.py", "SealedLore")
+@pytest.mark.parametrize("name", ("sdk_guard.py", "tinfoil_v3.py"))
+def test_the_sdk_guard_and_the_v3_runner_are_sealedlores_copies(name):
+    same(comparable(read(HERE / name)), comparable(sealedlores(name)), name, "SealedLore")
 
 
 @pytest.mark.skipif(not ASSISTANT.is_dir(), reason="DA Assistant's repository isn't beside this one")

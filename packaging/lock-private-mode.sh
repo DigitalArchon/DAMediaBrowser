@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Pin Privacy Mode's end-to-end encryption client, and everything it pulls in, by
-# version and hash:  packaging/private-mode.in  ->  packaging/private-mode.lock
+# version and hash:  packaging/private-mode.in  ->  packaging/private-mode.lock; and
+# Tinfoil's V3 verifier alone:  packaging/tinfoil-v3.in  ->  packaging/tinfoil-v3.lock
 #
 # Run after changing private-mode.in, and commit the lock with it. Both the AppImage
 # build and tools/install-private-mode.sh install only what the lock names, and only if
@@ -69,3 +70,9 @@ cd "$ROOT/packaging"
   --only-binary :all: --generate-hashes --constraint appimage/requirements.txt \
   --custom-compile-command "packaging/lock-private-mode.sh" ${upgrade:+"$upgrade"}
 echo "Locked $(grep -c '==' private-mode.lock) packages into packaging/private-mode.lock"
+# Tinfoil's V3 verifier, alone and without its requirements: its process runs on the
+# packages locked above (tinfoil-v3.in).
+"$UV" pip compile --quiet tinfoil-v3.in -o tinfoil-v3.lock --no-deps \
+  --python-version 3.12 --python-platform x86_64-manylinux_2_28 --generate-hashes \
+  --custom-compile-command "packaging/lock-private-mode.sh" ${upgrade:+"$upgrade"}
+echo "Locked $(grep -c '==' tinfoil-v3.lock) package into packaging/tinfoil-v3.lock"

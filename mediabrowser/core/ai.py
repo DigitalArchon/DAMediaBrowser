@@ -424,9 +424,9 @@ def _chutes_state():
 
 
 class _KeylessTinfoil:
-    """Check Attestation of Tinfoil's router without a key: attested from Tinfoil's own
-    bundle service as every request's is (tinfoil_direct.direct_verify), and the keyless
-    listing read; nothing is ever sealed to it, and it sends nothing else."""
+    """Check Attestation of Tinfoil's router without a key: attested from its own V3
+    document as every request's is (tinfoil_direct.v3_verify), and the keyless listing
+    read; nothing is ever sealed to it, and it sends nothing else."""
 
     def __init__(self, api_url):
         from . import sealed, tinfoil_direct
@@ -439,8 +439,10 @@ class _KeylessTinfoil:
         self.base = tinfoil_direct.base_of(api_url)
         host = services.host_of(self.base)
         self.enclave = sealed.Enclave(
-            tinfoil_direct.ATC_URL,
-            verifier=lambda bundle, secret: tinfoil_direct.direct_verify(host, bundle, secret))
+            tinfoil_direct.origin_of(self.base),
+            verifier=lambda origin, secret: tinfoil_direct.within(
+                tinfoil_direct.ATTEMPT_SECONDS,
+                lambda: tinfoil_direct.v3_verify(host, origin, secret)))
         self.listing = tinfoil_direct.Listing(self.base)
         self.reattested = None
 
@@ -450,8 +452,8 @@ class _KeylessTinfoil:
             raise private_ai.ModelRetired(model, sorted(entries), service="Tinfoil")
 
     def attest(self, model):
-        from . import sealed
-        return sealed.attestation_for(model, self.enclave.current(), service=levels.TINFOIL)
+        from . import tinfoil_direct
+        return tinfoil_direct.v3_record(model, self.enclave.current())
 
     def accept(self, attestation):
         pass
@@ -1021,19 +1023,33 @@ def protection_label(settings: dict) -> str:
     gateway, which is not the machine that runs the model (what_was_attested) -
     else "Privacy Mode: TEE, attested first"; or "Nano-GPT"."""
     found = levels.privacy_at(active_model(settings), settings[SETTING_BASE_URL])
+    # The suite its requests are sealed with, once the operation's enclave says
+    # (Attestation.sealing): " · post-quantum" or " · X25519 only".
+    suite = _suite_of(settings)
     if sealed_ordinary(settings) and not in_privacy_mode(settings):
-        return f"{PROVIDERS[provider_of(settings[SETTING_BASE_URL])]}: end-to-end encrypted"
+        return (f"{PROVIDERS[provider_of(settings[SETTING_BASE_URL])]}: end-to-end "
+                f"encrypted{suite}")
     if in_privacy_mode(settings):
         if found.service in (levels.TINFOIL, levels.CHUTES):
-            return f"Privacy Mode: end-to-end encrypted ({PROVIDERS[found.service]})"
+            return f"Privacy Mode: end-to-end encrypted ({PROVIDERS[found.service]}){suite}"
         if found.sealed:
-            return "Privacy Mode: end-to-end encrypted"
+            return "Privacy Mode: end-to-end encrypted" + suite
         session = session_of(settings)
         attestation = session.attestation if session is not None else None
         if attestation is not None and attestation.kind == private_ai.TEE:
             return f"Privacy Mode: {attestation.headline.split(' (', 1)[0]}"
         return "Privacy Mode: TEE, attested first"
     return _service(settings[SETTING_BASE_URL])
+
+
+def _suite_of(settings: dict) -> str:
+    """The sealing suite of the operation's newest end-to-end encrypted attestation, as a
+    label's suffix (private_ai.suite_suffix), or "" before one, or for another kind."""
+    session = settings.get(SESSION)
+    attestation = getattr(session, "attestation", None)
+    if attestation is None or attestation.kind != private_ai.E2EE:
+        return ""
+    return private_ai.suite_suffix(getattr(attestation, "sealing", ""))
 
 
 # --- message parts -----------------------------------------------------------
@@ -1533,10 +1549,11 @@ def _attestation_listener(session: private_ai.PrivacySession):
 def _checked_with(session) -> str:
     service = getattr(session, "service", "")
     if service == levels.TINFOIL:
-        return ("Asked Tinfoil's atc.tinfoil.sh for its router's attestation bundle, and "
-                "checked it against AMD's or Intel's certificates and Tinfoil's release "
-                "record on Sigstore; the connection is pinned to the TLS key it binds. A "
-                "fresh check, nothing about your videos, and no key")
+        return ("Asked Tinfoil's router (inference.tinfoil.sh) for its V3 attestation "
+                "for a fresh nonce, and checked it on this computer with Tinfoil's V3 "
+                "verifier: AMD's or Intel's certificates and the release's Sigstore "
+                "record, which it carries; the connection is pinned to the TLS key it "
+                "binds. Nothing else is asked, nothing about your videos, and no key")
     if service == levels.CHUTES:
         return ("Asked Chutes (api.chutes.ai) for the model's instances and their evidence "
                 "for a fresh nonce, and checked each with Intel's and NVIDIA's attestation "
@@ -1606,6 +1623,10 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
     # pressed meanwhile is for this request.
     _unless_stopped(cancel, service, session.api_url, what, protection, text)
     body = dict(body, model=model)
+    # The suite a sealed request goes with, as its attestation says (Attestation.sealing):
+    # every sealed call says it, the relay's X25519 too.
+    suite = getattr(attestation, "sealing", "") if sealed else ""
+    sealing = f"; sealed with {private_ai.SUITE_WORDS.get(suite, suite)}" if suite else ""
     checked = []            # a TEE reply's check, once it has one (_how)
     # This request's own receipt, not the session's newest: a request stopped part way
     # (Detect Chapters' Stop) can have its reply checked after the next one's.
@@ -1615,8 +1636,8 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
         """How it travelled, and - for a TEE/ reply that came - whether its record
         shows the attested TEE received it (private_ai.sent_label)."""
         if not checked:
-            return f"{verb} {where}"
-        return f"Sent it {where}: {private_ai.sent_label(checked[0])[0]}"
+            return f"{verb} {where}{sealing}"
+        return f"Sent it {where}{sealing}: {private_ai.sent_label(checked[0])[0]}"
 
     # Listed as it goes, waiting: its outcome - or Stop - when it comes.
     entry = outbound.begin(service, session.api_url, what, protection, how("Sends it"), text,

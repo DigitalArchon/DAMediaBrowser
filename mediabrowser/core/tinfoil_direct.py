@@ -3,37 +3,58 @@
 """Tinfoil's own API, end-to-end encrypted, with no relay in between. Preliminary.
 
 SealedLore's providers/tinfoil_direct.py (built against captures of Tinfoil's public
-listing and attestation bundle, Nov 14 2026, then run with its author's account on Nov
-15 2026), in this app's shape: the sealed client of sealed.py, which reaches the same
-router through nano-gpt's relay, pointed at https://inference.tinfoil.sh/v1 instead.
-Shared with DA Assistant line for line (this copy differs only in this docstring, its
-imports and the hooks tests/test_shared_code.py lists). Like sealed.py it needs
-Tinfoil's SDK, which lives in Privacy Mode's own environment (vendored.py: inside the
+listing and attestation, then run with its author's account: Nov 15 2026, and Tinfoil's
+V3 attestation with post-quantum sealing on Dec 21 2026), in this app's shape: the
+sealed client of sealed.py, which reaches the same router through nano-gpt's relay,
+pointed at https://inference.tinfoil.sh/v1 instead. Shared with DA Assistant line for
+line (this copy differs only in this docstring, its imports, the names of what is this
+app's own: FOLDER_VARIABLE, INSTALL_COMMAND, and the hooks tests/test_shared_code.py
+lists). Its sealing needs Privacy Mode's own environment (vendored.py: inside the
 AppImage, or tools/install-private-mode.sh from source); the listing does not.
 
 What differs from the relay (SealedLore's design, e2ee-providers.md section 1):
 
-- **Attestation** from Tinfoil's own bundle service, `https://atc.tinfoil.sh`
-  (`direct_verify`): the SDK's bundle path, under the same guard (sdk_guard.py), never
-  its router lookup (`get_router_address`, plain urllib). The bundle names the enclave;
-  it must be this endpoint's host, or nothing is attested: the key and the headers go
-  only where the key was bound. The whole attempt has ATTEMPT_SECONDS.
+- **Attestation is Tinfoil's V3 format** (`v3_verify`), which its routers alone accept
+  from Jan 16 2027. The document is fetched from the endpoint's own host
+  (`/.well-known/tinfoil-attestation`, bound to a fresh 32-byte nonce) with the app's own
+  client (netguard's Session: https only, no redirect followed, gzip or deflate at most,
+  4 MB and a minute at most) and no key, and verified on this computer by tinfoil 0.16.1
+  in a process of its own (tinfoil_v3.py), pinned to the router's repository. The
+  document carries its own collateral (AMD's or Intel's certificates, the release's
+  Sigstore record): nothing else is fetched, from GitHub, AMD, Intel or Tinfoil's ATC,
+  and the old "latest release" lookup is gone from this path (the relay keeps its own).
+  tinfoil 0.16.1 sits in a folder of its own (`verifier_folder`: the AppImage's, or a
+  source install's beside Privacy Mode's packages, made by tools/install-private-mode.sh);
+  without it nothing is sent, and nothing falls back to the older attestation. Its
+  process runs on Privacy Mode's own packages (sealed.client_folders), ahead of the
+  system's. The whole attempt has ATTEMPT_SECONDS.
+- **Only the endpoint's own host.** The document comes from the host the key and the
+  requests go to, and binds that host's TLS key. Live (Dec 21 2026), inference.tinfoil.sh
+  answered at one address with one TLS key on every connection, its document binding that
+  key; ATC's discovery named it or router-0.tinfoil.sh, another router with another key.
+  Should the endpoint ever answer with another key, the pin refuses, nothing is sent, and
+  the enclave is attested again.
 - **The TLS key is pinned** (`TlsPin`): the router terminates TLS inside the enclave,
   and the attestation binds its key. As the handshake with the host completes, before a
   byte of the request leaves, the certificate's key must be the attested one, behind a
   proxy's tunnel too; and no request's headers go out on a connection whose key was not
   checked. A mismatch sends nothing and attests again next time. Each request has a pin
   of its own: what one handshake found is never another's.
+- **Sealed post-quantum** where the document offers it: to its `hpke-pq` key (ML-KEM-768
+  with X25519) by EHBP, else, only where this Python's cryptography has no ML-KEM, to its
+  X25519 `hpke` key (tinfoil_v3.sealing_key); the attestation and each reply say which.
+- **Freshness**: an attestation is reused no longer than the document's own deadline,
+  nor sealed.MAX_AGE_SECONDS.
 - **Requests**: `POST {base}/chat/completions`, sealed by EHBP, with the key and nothing
   else of ours in the clear; no preflight, no relay's headers. A reply counts only as a
   2xx EHBP opened, a stream only with its finish reason and `[DONE]`.
 - **The key** goes to services.TINFOIL_KEY_ORIGIN, https://inference.tinfoil.sh:443,
-  and nowhere else; the SDK's attestation fetches carry none.
-- **The listing** (`GET {base}/models`) is the one unsealed request to the host, and
-  goes without the key: its chat models only, their prices per million tokens (a reply's
-  cost is estimated from them: Tinfoil reports none in a stream), context windows and
-  reasoning efforts. `reasoning_effort` is sent only as one the model lists (anything
-  else is a 400). A model gone from it is ModelRetired.
+  and nowhere else; the document's fetch and the listing carry none.
+- **The listing** (`GET {base}/models`) is, with the document, the only unsealed request
+  to the host, and goes without the key: its chat models only, their prices per million
+  tokens (a reply's cost is estimated from them: Tinfoil reports none in a stream),
+  context windows and reasoning efforts. `reasoning_effort` is sent only as one the
+  model lists (anything else is a 400). A model gone from it is ModelRetired.
 - **The prompt cache's secret** is ours, random per client and kept in memory only
   (sealed.Enclave.cache_secret).
 
@@ -44,13 +65,15 @@ cost, never the text.
 """
 
 import hashlib
+import os
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlparse
 
-from . import netguard, services
-from .private_ai import ModelRetired, PrivacyError, unsealed_words
+from . import netguard, services, tinfoil_v3
+from .private_ai import E2EE, Attestation, ModelRetired, PrivacyError, unsealed_words
 from .sealed import (
     CACHE_SECRET_FIELD,
     CONNECT_TIMEOUT,
@@ -58,6 +81,7 @@ from .sealed import (
     REFUSED_UNREAD,
     Enclave,
     PrivateModeClient,
+    Verified,
     _body,
     _error_text,
     _redirect_errors,
@@ -65,18 +89,25 @@ from .sealed import (
     _redirected,
     _sealing_transport,
     _unasked_coding,
-    attestation_for,
     available,
-    bundle_verify,
+    client_folders,
+    data_home,
 )
 
-# Tinfoil's attestation bundle service: one GET of /attestation is the whole trust root,
-# checked by the SDK.
-ATC_URL = "https://atc.tinfoil.sh"
 SERVICE = "tinfoil"
 SERVICE_NAME = "Tinfoil"
-# A whole attestation, the SDK's every fetch in it, as the standard gives one.
+# Where tinfoil 0.16.1 is, when the environment names it: the AppImage's AppRun does, to
+# its own folder. (This app's own name: DA Assistant's copy names its own.)
+FOLDER_VARIABLE = "DA_MEDIA_BROWSER_TINFOIL_V3"
+# A source install's, in the data folder beside Privacy Mode's packages.
+FOLDER_NAME = "tinfoil-v3"
+# What makes that folder for a source install (this app's own, as FOLDER_VARIABLE).
+INSTALL_COMMAND = "tools/install-private-mode.sh"
+# A whole attestation: the document's fetch (tinfoil_v3.FETCH_SECONDS) and its check
+# (tinfoil_v3.RUNNER_SECONDS) each have their own limits; this bounds them together.
 ATTEMPT_SECONDS = 180.0
+# Each step of the document's fetch (the whole of it: tinfoil_v3.FETCH_SECONDS).
+DOCUMENT_TIMEOUT_SECONDS = 30
 LISTING_TIMEOUT_SECONDS = 30
 # The listing is read again after this long (a model retired meanwhile).
 LISTING_MAX_AGE_SECONDS = 10 * 60
@@ -122,6 +153,13 @@ def base_of(api_url):
     return f"{parsed.scheme.lower()}://{host}{f':{port}' if port else ''}{path}"
 
 
+def origin_of(base_url):
+    """The scheme, host and port of an API base (https://inference.tinfoil.sh), where its
+    V3 document is served."""
+    parsed = urlparse(base_url)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
 # ---- the attestation ------------------------------------------------------------------
 
 def within(seconds, work):
@@ -148,26 +186,113 @@ def within(seconds, work):
     return result[0]
 
 
-def direct_verify(host, bundle_url, cache_secret, seconds=ATTEMPT_SECONDS,
-                  verify=bundle_verify):
-    """Attest Tinfoil's router from its own bundle service (network; worker thread), for
-    the endpoint at `host`, the bundle asked for by that host (ATC serves either
-    router's to a plain request, and each has a TLS key of its own): refused unless the
-    bundle's enclave, as the SDK verified it (its certificate's names included), is
-    `host`, and the attestation names a TLS key to pin."""
-    verified = within(seconds, lambda: verify(bundle_url, cache_secret,
-                                              base_url=f"https://{host}", enclave=host))
-    attested = _host(f"https://{verified.enclave}")
-    if attested != host:
-        raise PrivacyError(
-            f"Tinfoil's attestation is for {attested or 'no host'}, not {host}, this "
-            f"provider's address: its key goes only where it was saved for, so nothing "
-            f"was sent. Set the address to https://{attested}/v1 if that is Tinfoil's.")
-    key = verified.tls_public_key
-    if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
-        raise PrivacyError("Tinfoil's attestation names no TLS key to check the "
-                           "connection against, so nothing was sent")
-    return verified
+def verifier_folder():
+    """Where tinfoil 0.16.1 is: the folder the environment names (the AppImage's AppRun
+    names its own), else a source install's, in the data folder beside Privacy Mode's
+    packages, where INSTALL_COMMAND puts it."""
+    named = os.environ.get(FOLDER_VARIABLE, "").strip()
+    return Path(named) if named else Path(data_home()) / FOLDER_NAME
+
+
+def not_installed(problem):
+    return (f"Tinfoil's attestation cannot be checked: its V3 verifier (tinfoil "
+            f"{tinfoil_v3.TINFOIL_VERSION}) is not installed ({problem}). From source, run "
+            f"{INSTALL_COMMAND}; the AppImage carries its own. Nothing was sent, and "
+            f"nothing falls back to the older attestation.")
+
+
+def fetch_document(url, session=None):
+    """The V3 document at `url`, fetched without the key through the app's own session
+    (netguard.Session(): https only, no redirect followed, gzip or deflate at most),
+    each step DOCUMENT_TIMEOUT_SECONDS, the body within tinfoil_v3.MAX_DOCUMENT_BYTES
+    and tinfoil_v3.FETCH_SECONDS."""
+    insecure = netguard.problem(url)
+    if insecure:
+        raise PrivacyError(f"{insecure}; nothing was sent")
+    own = session is None
+    session = session or netguard.Session()
+    deadline = time.monotonic() + tinfoil_v3.FETCH_SECONDS
+    try:
+        response = session.get(url, headers=tinfoil_v3.FETCH_HEADERS,
+                               timeout=DOCUMENT_TIMEOUT_SECONDS, allow_redirects=False,
+                               stream=True)
+        try:
+            if 300 <= response.status_code < 400:
+                raise PrivacyError(_redirected(url, response) + "; nothing was sent")
+            if response.status_code != 200:
+                raise PrivacyError(f"Tinfoil's attestation document answered HTTP "
+                                   f"{response.status_code}; nothing was sent")
+            return tinfoil_v3.read_capped(response.iter_content(64 * 1024),
+                                          deadline=deadline)
+        finally:
+            response.close()
+    except tinfoil_v3.V3Error as e:
+        raise PrivacyError(f"{e}; nothing was sent") from e
+    except requests_errors() as e:
+        raise PrivacyError(f"Tinfoil's attestation document could not be fetched: "
+                           f"{unsealed_words(e, 300)}; nothing was sent") from e
+    finally:
+        if own:
+            session.close()
+
+
+def v3_verify(host, origin, cache_secret="", folder=None, session=None,
+              verify=tinfoil_v3.verify):
+    """Attest Tinfoil's router at `host` from its own V3 document (network; a worker
+    thread): fetched from `origin` (the endpoint's scheme, host and port) for a fresh
+    nonce, verified by tinfoil 0.16.1 in a process of its own on Privacy Mode's own
+    packages, the key to seal to chosen (post-quantum where offered). The cache secret is
+    the Enclave's and is not the attestation's: nothing is sent with it here."""
+    folder = Path(folder) if folder is not None else verifier_folder()
+    problem = tinfoil_v3.folder_problem(folder)
+    if problem:
+        raise PrivacyError(not_installed(problem))
+    nonce = tinfoil_v3.new_nonce()
+    document = fetch_document(tinfoil_v3.document_url(origin, nonce), session=session)
+    try:
+        facts = verify(document, nonce, folder, environment={}, paths=client_folders())
+        key, suite = tinfoil_v3.sealing_key(facts)
+    except tinfoil_v3.NotInstalled as e:
+        raise PrivacyError(not_installed(str(e))) from e
+    except tinfoil_v3.Rejected as e:
+        raise PrivacyError(f"Tinfoil's attestation was refused ({e}); nothing was "
+                           f"sent") from e
+    except tinfoil_v3.V3Error as e:
+        raise PrivacyError(f"Tinfoil's attestation could not be checked: its verifier "
+                           f"{e}; nothing was sent") from e
+    return Verified(hpke_public_key=key, enclave=host, hardware=facts.hardware,
+                    measurement=measurement_words(facts),
+                    release_digest=facts.code_digest, release_tag=facts.code_tag,
+                    latest_release="", latest_checked=False,
+                    tls_public_key=facts.tls_public_key_fp, sealing=suite,
+                    expires_at=facts.freshness_expires_at)
+
+
+def measurement_words(facts):
+    """The registers the hardware measured, each as its name and value."""
+    return ", ".join(f"{name} {value}" for name, value in sorted(facts.measurement.items()))
+
+
+def v3_record(model, verified):
+    """What a V3 attestation proved, as the window shows it (privacy.Attestation): the
+    release, the hardware, when it was checked here and until when it holds, and the
+    suite requests are sealed with. Its release is the one the document's Sigstore record
+    names, pinned to the router's repository: whether it is the latest is not looked up
+    on this path, which contacts Tinfoil only, so that is neither claimed nor counted
+    short."""
+    release = verified.release_tag or f"release {verified.release_digest[:12]}"
+    holds = verified.expires_at.strftime("%Y-%m-%d %H:%M UTC")
+    detail = (f"{verified.enclave} runs {tinfoil_v3.ROUTER_REPO} {release} (digest "
+              f"{verified.release_digest[:12]}…), measured by {verified.hardware}; "
+              f"Tinfoil's V3 attestation, checked on this computer by tinfoil "
+              f"{tinfoil_v3.TINFOIL_VERSION}, holds until {holds}; sealed with "
+              f"{tinfoil_v3.SUITE_WORDS[verified.sealing]}; its HPKE key sha256 "
+              f"{hashlib.sha256(verified.hpke_public_key.encode()).hexdigest()[:16]}…")
+    return Attestation(model=model, kind=E2EE, level="full", detail=detail,
+                       enclave=verified.enclave, hardware=verified.hardware,
+                       release=release, latest_release="", release_checked=True,
+                       proof=verified, service=SERVICE, sealing=verified.sealing,
+                       holds_until=holds)
 
 
 # ---- the TLS pin ----------------------------------------------------------------------
@@ -411,8 +536,10 @@ class TinfoilDirectClient:
         self.api_key = api_key
         self.request_timeout = request_timeout
         self.enclave = enclave or Enclave(
-            ATC_URL, verifier=lambda bundle, secret: direct_verify(self.host, bundle,
-                                                                   secret))
+            origin_of(self.base),
+            verifier=lambda origin, secret: within(
+                ATTEMPT_SECONDS, lambda: v3_verify(self.host, origin, secret,
+                                                   session=session)))
         self._transport_factory = transport_factory
         self.listing = listing or Listing(self.base, session=session)
         self._client = None
@@ -427,7 +554,13 @@ class TinfoilDirectClient:
     def attest(self, model):
         """What the router proved, attesting it first if it has not been lately. Not yet
         a proof to seal to: the session holds it to Strict, then accept()s it."""
-        return attestation_for(model, self.enclave.current(), service=SERVICE)
+        return v3_record(model, self.enclave.current())
+
+    @property
+    def sealing(self):
+        """The suite requests are sealed with now (tinfoil_v3.SUITES' values), or ""
+        before the router has been attested."""
+        return getattr(self._attested, "sealing", "") or ""
 
     def accept(self, attestation):
         """The session has taken `attestation`: requests may be sealed to its proof."""
@@ -486,8 +619,7 @@ class TinfoilDirectClient:
             verified = self.enclave.current()
             if verified is not self._attested:
                 if self.reattested is not None:
-                    self.reattested(model, attestation_for(model, verified,
-                                                           service=SERVICE))
+                    self.reattested(model, v3_record(model, verified))
                 self._attested = verified
             entries = self.listing.known()
             if entries is not None and model not in entries:
@@ -515,7 +647,7 @@ class TinfoilDirectClient:
                                        f"{unsealed_words(e)}") from e
                 continue
             except redirect_errors as e:
-                # A redirect, refused by EHBP itself (tinfoil-ehbp 0.7.1): said as one.
+                # A redirect, refused by EHBP itself (from tinfoil-ehbp 0.7.1): said as one.
                 raise PrivacyError(_redirect_refused(self.endpoint, e)) from e
             except EHBPError as e:
                 raise PrivacyError(f"the encrypted reply could not be opened: {e}") from e

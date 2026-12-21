@@ -72,6 +72,8 @@ REVIEWED = {
     # settings, library files and backups, and a damaged one set aside beside where it was
     # (store._set_aside) - all through config.own
     "core/store.py": 16,
+    # Tinfoil's V3 verifier's process answering on its stdout, a pipe to the app: no file
+    "core/tinfoil_v3.py": 1,
     "gui/app.py": 2,            # /proc/self/coredump_filter: no memory in a crash dump
     # the folder Qt's settings were set aside in (tempfile.mkdtemp, in $XDG_RUNTIME_DIR or the
     # temporary folder), removed as the app ends - or a crashed run's, this app's and this

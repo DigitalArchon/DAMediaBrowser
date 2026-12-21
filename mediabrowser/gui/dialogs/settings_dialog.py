@@ -144,9 +144,10 @@ ATTEST_E2EE = (
     "videos is sent, and it costs nothing."
 )
 ATTEST_TINFOIL = (
-    "Asks Tinfoil's atc.tinfoil.sh for its router's attestation bundle, and checks it "
-    "against AMD's or Intel's certificates and Tinfoil's release record on Sigstore. No "
-    "key is sent, nothing about your videos, and it costs nothing."
+    "Asks Tinfoil's router (inference.tinfoil.sh) for its V3 attestation, and checks it "
+    "on this computer with Tinfoil's V3 verifier: AMD's or Intel's certificates and the "
+    "release's Sigstore record, which it carries. No key is sent, nothing about your "
+    "videos, and it costs nothing."
 )
 ATTEST_CHUTES = (
     "Asks Chutes for the model's instances and their evidence for a fresh nonce, and "

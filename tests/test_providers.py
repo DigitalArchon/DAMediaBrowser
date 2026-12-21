@@ -8,6 +8,8 @@ Chutes' -TEE ones sealed and its others plain), Privacy Mode's choices, the fram
 three privacy levels and the rule an operation keeps when its model changes. The network
 is faked at urllib, as test_ai.py fakes it; the sealed clients are stood in for."""
 
+import dataclasses
+import datetime as dt
 import http.client
 import io
 import json
@@ -300,15 +302,22 @@ class FakeSealed:
         pass
 
     def attest(self, model):
-        attestation = sealed.attestation_for(model, sealed.Verified(
+        verified = sealed.Verified(
             hpke_public_key="ab" * 32, enclave="inference.tinfoil.sh", hardware="AMD SEV-SNP",
             measurement="m", release_digest="d" * 64, release_tag="v0.0.176",
-            latest_release="", latest_checked=True, tls_public_key="e5" * 32),
-            service=self.SERVICE)
+            latest_release="", latest_checked=True, tls_public_key="e5" * 32)
+        if self.SERVICE == levels.TINFOIL:
+            # Tinfoil's V3 attestation, sealed post-quantum (tinfoil_direct.v3_record).
+            from mediabrowser.core import tinfoil_direct, tinfoil_v3
+            return tinfoil_direct.v3_record(model, dataclasses.replace(
+                verified, sealing=tinfoil_v3.MLKEM768_X25519,
+                expires_at=dt.datetime(2999, 1, 1, tzinfo=dt.UTC)))
+        attestation = sealed.attestation_for(model, verified, service=self.SERVICE)
         if self.SERVICE == levels.CHUTES:
             attestation.shortfalls = [private_ai.WORKLOAD_UNMEASURED,
                                       private_ai.MEASUREMENTS_LISTED]
             attestation.level = "partial"
+            attestation.sealing = ""        # Chutes' own end-to-end encryption, not EHBP's
         return attestation
 
     def accept(self, attestation):
@@ -373,8 +382,15 @@ class TestSealed:
         sent = [e for e in outbound.entries() if e.what.startswith("1 frame")][-1]
         assert sent.protection == outbound.SEALED and sent.service == "Tinfoil"
         assert "Tinfoil's attested router" in sent.how and "highest privacy" in sent.how
+        # Every sealed call says its suite: Tinfoil's V3 key is post-quantum.
+        assert "sealed with ML-KEM-768 with X25519 (post-quantum)" in sent.how
+        assert "End-to-end encrypted · post-quantum" in sent.detail
+        assert "✓ end-to-end encrypted · post-quantum" in sent.detail
+        assert ai.protection_label(settings) == "Tinfoil: end-to-end encrypted · post-quantum"
         check = next(e for e in outbound.entries() if e.protection == outbound.CHECK)
-        assert check.service == "Tinfoil" and "atc.tinfoil.sh" in check.how
+        assert check.service == "Tinfoil" and "inference.tinfoil.sh" in check.how
+        assert "V3 attestation" in check.how and "atc.tinfoil.sh" not in check.how
+        assert "Tinfoil's V3 attestation, checked on this computer" in check.detail
         # The reply's mark names who relayed it: Tinfoil, not nano-gpt.
         assert "Tinfoil relayed ciphertext" in sent.detail and "nano-gpt" not in sent.detail
 
@@ -416,29 +432,34 @@ class TestSealed:
 
     def test_check_attestation_needs_no_key_for_tinfoil_or_chutes(self, monkeypatch,
                                                                   sealed_clients):
-        """Without a key, Tinfoil's router is attested from its own bundle service and
+        """Without a key, Tinfoil's router is attested from its own V3 document and
         Chutes' instances from its public evidence: nothing is sealed to either."""
-        from mediabrowser.core import chutes, tinfoil_direct
+        from mediabrowser.core import chutes, tinfoil_direct, tinfoil_v3
 
         seen = []
 
-        def verify(host, bundle, secret, **kwargs):
-            seen.append((host, bundle))
+        def verify(host, origin, secret, **kwargs):
+            seen.append((host, origin))
             return sealed.Verified(
                 hpke_public_key="ab" * 32, enclave=host, hardware="AMD SEV-SNP",
-                measurement="m", release_digest="d" * 64, release_tag="v0.0.176",
-                latest_release="", latest_checked=True, tls_public_key="e5" * 32)
+                measurement="m", release_digest="d" * 64, release_tag="v0.0.193",
+                latest_release="", latest_checked=False, tls_public_key="e5" * 32,
+                sealing=tinfoil_v3.MLKEM768_X25519,
+                expires_at=dt.datetime(2999, 1, 1, tzinfo=dt.UTC))
 
-        monkeypatch.setattr(tinfoil_direct, "direct_verify", verify)
+        monkeypatch.setattr(tinfoil_direct, "v3_verify", verify)
         monkeypatch.setattr(tinfoil_direct.Listing, "known", lambda self: None)
         settings = form(**{ai.SETTING_KEY: "", ai.SETTING_BASE_URL: TINFOIL,
                            ai.SETTING_PRIVACY_MODE: True,
                            ai.SETTING_PRIVATE_MODEL: "kimi-k3-1-pro"})
         session = ai.check_attestation(settings)
-        assert seen == [("inference.tinfoil.sh", tinfoil_direct.ATC_URL)]
+        assert seen == [("inference.tinfoil.sh", "https://inference.tinfoil.sh")]
         assert session.attestation.service == levels.TINFOIL
-        assert "Tinfoil's router enclave at inference.tinfoil.sh" in \
-            private_ai.what_was_attested(session.attestation)
+        assert session.attestation.headline == "End-to-end encrypted · post-quantum"
+        assert session.attestation.fell_short == [], "V3 has no latest-release lookup"
+        what = private_ai.what_was_attested(session.attestation)
+        assert "Tinfoil's router enclave at inference.tinfoil.sh" in what
+        assert "Tinfoil's V3 attestation, checked on this computer" in what
         assert sealed_clients == [], "the keyed client is never made without a key"
 
         public = []
