@@ -868,7 +868,13 @@ def shape_body(payload, model, upstream):
         kwargs["thinking"] = thinking_suffix
         if thinking_suffix and effort:
             kwargs["reasoning_effort"] = ("low" if effort in ("low", "minimal")
-                                         else "high" if effort == "medium" else "xhigh")
+                                         else "high" if effort == "medium"
+                                         # DeepSeek V4.1 Flash 1214 takes high and max as
+                                         # they are (proxy 0.2.35,
+                                         # normalizeDeepSeekV4ReasoningEffort).
+                                         else effort if effort in ("high", "max")
+                                         and upstream == "deepseek-v4-1-flash-1214"
+                                         else "xhigh")
     elif upstream.startswith("gemma"):
         kwargs["enable_thinking"] = thinking_suffix
     elif upstream.startswith("kimi"):

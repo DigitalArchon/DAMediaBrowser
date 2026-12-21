@@ -1480,6 +1480,30 @@ class TestTheRealSealedClient:
                                 "private/kimi-k3-1-pro", "kimi-k3-1-pro")
         assert "temperature" not in pro and pro["reasoning_effort"] == "low"
 
+    def test_deepseek_v4_1_flash_1214_takes_high_and_max_as_they_are(self):
+        """Proxy 0.2.35 (normalizeDeepSeekV4ReasoningEffort): for upstream
+        deepseek-v4-1-flash-1214 alone, an exact comparison, with thinking on, the template
+        effort high stays high and max stays max; the other DeepSeek V4.1 models still
+        take xhigh for both. Thinking is on here only for a :thinking id, which this model
+        has none of today: the rule is kept so the shaping matches the proxy if one
+        comes. From DA Assistant's d5bf7bf."""
+        def effort(model, upstream, asked):
+            body = sealed.shape_body({"messages": [], "reasoning": {"effort": asked}},
+                                     model, upstream)
+            assert "reasoning_effort" not in body
+            return body["chat_template_kwargs"].get("reasoning_effort")
+
+        new = ("private/deepseek-v4-1-flash-1214:thinking", "deepseek-v4-1-flash-1214")
+        for asked, sent in (("high", "high"), ("max", "max"), ("xhigh", "xhigh"),
+                            ("medium", "high"), ("low", "low"), ("minimal", "low")):
+            assert effort(*new, asked) == sent, asked
+        old = ("private/deepseek-v4-1-flash:thinking", "deepseek-v4-1-flash")
+        for asked in ("high", "max"):
+            assert effort(*old, asked) == "xhigh"
+        # Thinking off: no template effort, as before.
+        assert effort("private/deepseek-v4-1-flash-1214", "deepseek-v4-1-flash-1214",
+                      "max") is None
+
     def test_inkling_takes_its_effort_in_the_template(self):
         """Inkling 2 Small (proxy 0.2.32, inklingReasoning.js): its effort in the chat
         template, "none" when not reasoning, the model's "high" for a level it doesn't
