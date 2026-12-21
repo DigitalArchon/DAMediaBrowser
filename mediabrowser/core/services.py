@@ -29,6 +29,13 @@ requests is sealed whatever any protocol setting says.
 
 from urllib.parse import urlparse
 
+# The User-Agent of every request the app makes: a fixed name, never one that says which
+# library, runtime or version sent it, or anything of this computer (python-requests/2.34,
+# python-httpx/0.28, Python-urllib/3.12 are what they send by default). The DA apps send
+# no telemetry of any kind, and headers that describe the software count (Dec 2026). The
+# same in every DA app that shares this module.
+USER_AGENT = "DigitalArchon"
+
 # Tinfoil's own API (tinfoil_direct.py), and the one origin its key goes to.
 TINFOIL_BASE_URL = "https://inference.tinfoil.sh/v1"
 TINFOIL_KEY_ORIGIN = "https://inference.tinfoil.sh:443"

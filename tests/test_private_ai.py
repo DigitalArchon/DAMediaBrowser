@@ -25,6 +25,7 @@ from mediabrowser.core import (
     private_ai,
     sdk_guard,
     sealed,
+    services,
     store,
 )
 from mediabrowser.core.private_ai import ModelRetired, PrivacyError, PrivacySession
@@ -1909,7 +1910,7 @@ class TestSigstoresTrustRoot:
 
     @staticmethod
     def guarded_fetcher():
-        return sdk_guard._fetcher_class(netguard.is_local)(
+        return sdk_guard._fetcher_class(netguard.is_local, user_agent=services.USER_AGENT)(
             app_user_agent="sigstore-python/4.5.0")
 
     def updater(self, **kwargs):
@@ -1947,9 +1948,11 @@ class TestSigstoresTrustRoot:
         self.wire.answers[TUF_URL] = "/elsewhere/14.root.json"
         assert self.fetched(self.guarded_fetcher()) == b"fine"
         assert self.wire.sent == [TUF_URL, "https://tuf.example/elsewhere/14.root.json"]
-        # TUF's own User-Agent, sigstore's before it, as its fetcher sends them
-        assert set(self.wire.agents) == {
-            f"sigstore-python/4.5.0 python-tuf/{tuf.__version__}"}
+        # The app's fixed User-Agent alone, never TUF's or sigstore's with their versions
+        # (sdk_guard's user_agent: no telemetry, Dec 2026).
+        assert set(self.wire.agents) == {services.USER_AGENT}
+        assert not [agent for agent in self.wire.agents
+                    if "python-tuf" in agent or tuf.__version__ in agent]
 
     def test_only_a_few_are_followed(self):
         from tuf.api import exceptions

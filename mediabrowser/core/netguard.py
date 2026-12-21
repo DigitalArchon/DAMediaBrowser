@@ -74,6 +74,7 @@ import zlib
 from urllib.parse import urljoin, urlparse
 
 from . import safejson
+from .services import USER_AGENT
 
 LOCAL_NAMES = ("localhost",)
 LOCAL_SUFFIXES = (".localhost", ".local")
@@ -637,6 +638,13 @@ def urlopen(request, timeout, follow_redirects=True):
             raise InsecureURL(found)
     if not request.has_header("Accept-encoding"):
         request.add_header("Accept-Encoding", ACCEPT_ENCODING)
+    # The app's fixed name (services.USER_AGENT), never urllib's own Python-urllib/3.12,
+    # which says the runtime and its version: the DA apps send nothing that describes the
+    # software sending, or this computer (Dec 2026). MusicBrainz, its Cover Art Archive and
+    # setlist.fm are asked with the name, version and address their rules ask for, which
+    # say nothing of either.
+    if not request.has_header("User-agent"):
+        request.add_header("User-Agent", USER_AGENT)
     try:
         handle = _transport(request, timeout)
     except urllib.error.HTTPError as exc:

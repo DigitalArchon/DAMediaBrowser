@@ -149,7 +149,8 @@ def headers(api_url, api_key, cache_ttl=None):
     proxy took Anthropic's own header as no key at all, live, Nov 15 2026)."""
     found = {"content-type": "application/json", "anthropic-version": API_VERSION,
              "accept": "text/event-stream",
-             "accept-encoding": netguard.ACCEPT_ENCODING}
+             "accept-encoding": netguard.ACCEPT_ENCODING,
+             "user-agent": services.USER_AGENT}
     if api_key:
         if services.on_chutes(api_url):
             found["authorization"] = f"Bearer {api_key}"

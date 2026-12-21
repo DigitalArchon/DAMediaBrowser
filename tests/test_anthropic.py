@@ -9,7 +9,7 @@ tests/test_anthropic.py."""
 import json
 import unittest
 
-from mediabrowser.core import anthropic, safejson  # noqa: E402
+from mediabrowser.core import anthropic, safejson, services  # noqa: E402
 from mediabrowser.core.anthropic import (  # noqa: E402
     AnthropicClient,
     AnthropicError,
@@ -300,7 +300,8 @@ class TheClient(unittest.TestCase):
         found = AnthropicClient("https://claude.chutes.ai", "cpk", session=session).models()
         self.assertEqual(set(found), {"zai-org/GLM-5.3"})
         self.assertEqual(session.asked[0][1], "https://llm.chutes.ai/v1/models")
-        self.assertFalse(session.asked[0][2])
+        # No key: only the app's fixed User-Agent.
+        self.assertEqual(session.asked[0][2], {"User-Agent": services.USER_AGENT})
 
 
 if __name__ == "__main__":

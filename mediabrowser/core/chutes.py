@@ -183,7 +183,8 @@ class NotOffered(ModelRetired):
 def _public_json(session, url, what, timeout=LISTING_TIMEOUT_SECONDS, params=None):
     """A public list (no key, nothing of ours in it): its JSON, or PrivacyError."""
     try:
-        response = session.get(url, params=params, timeout=timeout, allow_redirects=False)
+        response = session.get(url, params=params, timeout=timeout, allow_redirects=False,
+                               headers={"User-Agent": services.USER_AGENT})
     except netguard.RequestError as e:
         raise PrivacyError(f"{what} could not be read: {unsealed_words(e, 300)}") from e
     if 300 <= response.status_code < 400:
@@ -416,7 +417,7 @@ class ChutesClient:
         """One request to Chutes: its response (a refusal's words read to 64 KB, any
         other answer to netguard.MAX_BODY_BYTES unless streamed). The key goes only to
         api.chutes.ai; no redirect is followed, nor read as anything but a refusal."""
-        headers = dict(headers or {})
+        headers = {"User-Agent": services.USER_AGENT, **(headers or {})}
         if keyed:
             key = self._key()
             if services.origin(url) != services.origin(CHUTES_ORIGIN):

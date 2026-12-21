@@ -60,7 +60,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
-from . import netguard, safejson, sdk_guard, vendored
+from . import netguard, safejson, sdk_guard, services, vendored
 from .dcap import since_boot
 from .private_ai import (
     E2EE,
@@ -273,6 +273,14 @@ Unguarded = sdk_guard.Unguarded
 TUF_MAX_REDIRECTS = sdk_guard.TUF_MAX_REDIRECTS
 
 
+def _plain_client():
+    """An httpx client for nano-gpt's relay outside the seal (its list, the preflight):
+    no redirect followed, and the app's fixed User-Agent rather than httpx's own
+    (python-httpx/<version>)."""
+    import httpx
+    return httpx.Client(follow_redirects=False, headers={"User-Agent": services.USER_AGENT})
+
+
 def guard_sdk_requests(package="tinfoil"):
     """Have Tinfoil's SDK fetch only over https, following no redirect off https, none
     from the internet into this machine or its network and none to an address netguard
@@ -287,13 +295,15 @@ def guard_sdk_requests(package="tinfoil"):
     redirect anywhere, https to http included: a 30x from any of them, or from whatever
     answered at their address, sent the next fetch in the clear, through no check of the
     app's. It is not changed on disk."""
-    return sorted(sdk_guard.guard(netguard.is_local, package, check=netguard.check))
+    return sorted(sdk_guard.guard(netguard.is_local, package, check=netguard.check,
+                                  user_agent=services.USER_AGENT))
 
 
 def guard_sigstore():
     """sigstore-python, as Tinfoil's SDK verifies the router's release with it, guarded
     (sdk_guard.guard_sigstore). Raises Unguarded where it cannot be."""
-    return sdk_guard.guard_sigstore(netguard.is_local, check=netguard.check)
+    return sdk_guard.guard_sigstore(netguard.is_local, check=netguard.check,
+                                    user_agent=services.USER_AGENT)
 
 
 # How long an attestation through the SDK may take in all: its fetches each have their
@@ -554,7 +564,7 @@ class PrivateModeClient:
         """nano-gpt's list of Private Mode models - public, no key is sent - read on the
         preflight's client. [] when it cannot be read."""
         import httpx
-        client = self._preflight_client or httpx.Client(follow_redirects=False)
+        client = self._preflight_client or _plain_client()
         try:
             with client.stream("GET", private_list_url(self.api_url),
                                headers={"Accept-Encoding": netguard.ACCEPT_ENCODING},
@@ -578,7 +588,8 @@ class PrivateModeClient:
 
     def _headers(self):
         headers = {"Content-Type": "application/json",
-                   "Accept-Encoding": netguard.ACCEPT_ENCODING}
+                   "Accept-Encoding": netguard.ACCEPT_ENCODING,
+                   "User-Agent": services.USER_AGENT}
         if self.api_key:
             unfit = netguard.key_problem(self.api_key, "NanoGPT")
             if unfit:
@@ -596,6 +607,7 @@ class PrivateModeClient:
             if self._client is not None:
                 self._client.close()
             self._client = httpx.Client(
+                headers={"User-Agent": services.USER_AGENT},
                 transport=self._transport_factory(verified.hpke_public_key, route),
                 timeout=httpx.Timeout(self.request_timeout, connect=CONNECT_TIMEOUT),
                 # A redirect would carry the sealed body somewhere else, so none is
@@ -608,7 +620,7 @@ class PrivateModeClient:
     def _preflight(self, model, body_bytes):
         """nano-gpt's check before a sealed request: (cache scope, upstream model)."""
         import httpx
-        client = self._preflight_client or httpx.Client(follow_redirects=False)
+        client = self._preflight_client or _plain_client()
         try:
             with client.stream("POST", self.enclave.relay + "/preflight",
                                json={"model": model, "requestBodyBytes": body_bytes},

@@ -234,7 +234,8 @@ class TheV3Attestation(unittest.TestCase):
             url = asked["url"]
             self.assertRegex(url, r"^https://inference\.tinfoil\.sh/\.well-known/"
                                   r"tinfoil-attestation\?nonce=[0-9a-f]{64}$")
-            self.assertEqual(asked["headers"], tinfoil_v3.FETCH_HEADERS)
+            self.assertEqual(asked["headers"], {**tinfoil_v3.FETCH_HEADERS,
+                                                "User-Agent": services.USER_AGENT})
             self.assertNotIn("Authorization", asked["headers"])
             self.assertEqual((asked["allow_redirects"], asked["stream"]), (False, True))
             self.assertEqual(asked["timeout"], tinfoil_direct.DOCUMENT_TIMEOUT_SECONDS)
