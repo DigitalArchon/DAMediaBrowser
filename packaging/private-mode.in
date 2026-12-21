@@ -54,3 +54,9 @@ cryptography>=50.0.2
 # Dec 2026). httpx2 pins its httpcore2, which is floored with it.
 httpx2>=2.18.0
 httpcore2>=2.18.0
+# pydantic, which sigstore's and openai's models are validated with: 2.14.0 fixes
+# quadratic multi-host URL validation and an unbounded Fraction exponent
+# (GHSA-955g-x97g-8mcp, GHSA-gj4f-r7mf-jjxh), 2.14.2 extra data validated around an
+# aliased field or a typed extra key (GHSA-3r8g-cqwr-jr29, GHSA-qpmf-fgh3-ff25; on the
+# project's own repository, Oct 2026). pydantic pins its pydantic-core.
+pydantic>=2.14.2
