@@ -122,6 +122,7 @@ PRIVATE_MODE_ADVISORIES = {
     "httpx2": ("2.18.0", "GHSA-9333-m6rv-gmq9"),
     "httpcore2": ("2.18.0", "GHSA-9333-m6rv-gmq9, with the httpx2 that pins it"),
     "pydantic": ("2.14.2", "GHSA-3r8g-cqwr-jr29"),
+    "platformdirs": ("4.14.8", "GHSA-pcvr-9h68-jv86"),
 }
 
 

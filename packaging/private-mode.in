@@ -60,3 +60,9 @@ httpcore2>=2.18.0
 # aliased field or a typed extra key (GHSA-3r8g-cqwr-jr29, GHSA-qpmf-fgh3-ff25; on the
 # project's own repository, Oct 2026). pydantic pins its pydantic-core.
 pydantic>=2.14.2
+# platformdirs, where sigstore keeps the trust root it checks Tinfoil's releases with:
+# 4.14.0 fixes six advisories about runtime and macOS folders another local user could
+# plant (GHSA-2gh9-8m4r-2xwh, GHSA-9w45-w2cj-r5hx and four more), 4.14.8 ten more in what
+# 4.14.7 added (GHSA-pcvr-9h68-jv86 and nine more; on the project's own repository, Oct
+# and Nov 2026).
+platformdirs>=4.14.8
