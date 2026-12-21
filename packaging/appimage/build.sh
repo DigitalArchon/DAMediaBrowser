@@ -380,6 +380,23 @@ if md.version("tinfoil") != "0.15.0":
 print(f"  V3 verifier: {facts.code_tag} on {facts.hardware}, sealed {suite}")
 V3_RUNS
 
+log "No telemetry"
+# No package that exists to send telemetry is shipped (no_telemetry.DENIED_DISTRIBUTIONS:
+# the locks are held to the same list by tests/test_no_telemetry.py): in the image's own
+# site-packages, Privacy Mode's client or Tinfoil's V3 verifier, the build stops, naming
+# them. Checked with the commit's own copy of the module.
+"$PYTHON" -I - "$REPO/mediabrowser/no_telemetry.py" "$SITE" "$PRIVATE_MODE" "$TINFOIL_V3" <<'NO_TELEMETRY'
+import importlib.metadata, importlib.util, sys
+spec = importlib.util.spec_from_file_location("no_telemetry", sys.argv[1])
+no_telemetry = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(no_telemetry)
+names = [d.metadata["Name"] for d in importlib.metadata.distributions(path=sys.argv[2:])]
+found = no_telemetry.denied(names)
+if found:
+    sys.exit("The AppImage would carry packages that send telemetry: " + ", ".join(found))
+print(f"  none of {len(names)} packages sends telemetry")
+NO_TELEMETRY
+
 log "Trimming what the app never loads"
 QT="$SITE/PySide6"
 # Qt's developer tools and headers: designer, linguist, the QML tooling.

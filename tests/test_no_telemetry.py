@@ -396,3 +396,58 @@ def test_no_pydantic_plugin_is_loaded_or_shown_the_clients_models(tmp_path):
         assert out.returncode == 0, out.stderr
         assert record.exists() is loads, (first, out.stderr)
         record.unlink(missing_ok=True)
+
+
+# --- what is shipped -------------------------------------------------------------------
+
+LOCKS = sorted([*(ROOT / "packaging").glob("*.lock"),
+                *(ROOT / "packaging" / "appimage").glob("*requirements.txt")])
+
+
+@pytest.mark.parametrize("lock", LOCKS, ids=lambda p: p.name)
+def test_no_lock_holds_a_package_that_exists_to_send_telemetry(lock):
+    """Privacy Mode's client, Tinfoil's V3 verifier, what the AppImage carries and what
+    builds it."""
+    names = re.findall(r"^([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?==", lock.read_text(encoding="utf-8"),
+                       re.M)
+    assert names and no_telemetry.denied(names) == []
+
+
+def test_every_lock_is_checked():
+    assert {p.name for p in LOCKS} == {"private-mode.lock", "tinfoil-v3.lock",
+                                       "requirements.txt", "build-requirements.txt"}
+
+
+def test_the_build_stops_when_the_appimage_would_carry_one(tmp_path):
+    """build.sh checks what is installed in the AppImage - its Python's site-packages,
+    Privacy Mode's client, Tinfoil's V3 verifier - against the same list
+    (DENIED_DISTRIBUTIONS), with the commit's own copy of the module: run here on folders
+    of installed packages, one of them Sentry's."""
+    build = (ROOT / "packaging" / "appimage" / "build.sh").read_text(encoding="utf-8")
+    start = build.index("<<'NO_TELEMETRY'")
+    script = build[build.index("\n", start) + 1:build.index("\nNO_TELEMETRY\n", start)]
+    assert '"$PYTHON" -I - "$REPO/mediabrowser/no_telemetry.py" "$SITE" "$PRIVATE_MODE" ' \
+           '"$TINFOIL_V3" <<\'NO_TELEMETRY\'' in build
+    folders = []
+    for folder, names in (("site", ("PySide6_Essentials-6.11.3",)),
+                          ("private-mode", ("tinfoil-0.15.0", "sentry_sdk-2.40.0")),
+                          ("tinfoil-v3", ("tinfoil-0.16.1",))):
+        for name in names:
+            info = tmp_path / folder / f"{name}.dist-info"
+            info.mkdir(parents=True)
+            (info / "METADATA").write_text(
+                f"Metadata-Version: 2.1\nName: {name.rsplit('-', 1)[0]}\nVersion: 1\n")
+        folders.append(str(tmp_path / folder))
+
+    def run():
+        return subprocess.run([sys.executable, "-I", "-S", "-c", script, str(MODULE), *folders],
+                              capture_output=True, text=True, timeout=60)
+
+    refused = run()
+    assert refused.returncode == 1, refused.stdout + refused.stderr
+    assert "packages that send telemetry: sentry_sdk" in refused.stderr
+    sentry = tmp_path / "private-mode" / "sentry_sdk-2.40.0.dist-info"
+    (sentry / "METADATA").unlink()
+    sentry.rmdir()
+    passed = run()
+    assert passed.returncode == 0 and "none of 3 packages" in passed.stdout, passed.stderr
