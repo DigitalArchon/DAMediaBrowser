@@ -107,7 +107,8 @@ trust decisions apply, and the certificates stay current with your package
 manager. `SSL_CERT_FILE` / `SSL_CERT_DIR` override the search if you need
 them to; the bundle it carries for [Privacy Mode](#privacy-mode)'s client is
 used only on a machine that has none at all. It also carries that client,
-Tinfoil's, which no distribution packages.
+Tinfoil's, which no distribution packages, and Tinfoil's V3 verifier beside
+it.
 
 To put it in your desktop menu:
 
@@ -135,8 +136,9 @@ python3 -m venv .venv
 particular folder on start.
 
 [Privacy Mode](#privacy-mode)'s end-to-end encrypted models need Tinfoil's
-client, which no distribution packages. Install it once, pinned by hash, into
-the app's own data folder (it touches nothing else), and restart the app:
+client, which no distribution packages, and Tinfoil's own models its V3
+verifier too. Install both once, pinned by hash, into the app's own data
+folder (they touch nothing else), and restart the app:
 
 ```
 tools/install-private-mode.sh            # PYTHON=.venv/bin/python for the venv's
@@ -495,12 +497,17 @@ which:
 
 - **Tinfoil** (`https://inference.tinfoil.sh/v1`, preliminary): every
   model end-to-end encrypted — highest privacy, Privacy Mode or not. Before
-  anything is sent, Tinfoil's router enclave is attested from Tinfoil's own
-  attestation service (`atc.tinfoil.sh`), and each request is sealed here to
-  its key and sent over a connection pinned to the TLS key the attestation
-  binds; Tinfoil sees only ciphertext. It needs Tinfoil's client, as the
-  `private/` models do. That the router hands a request only to attested
-  model enclaves is its published code, not something this app checks.
+  anything is sent, Tinfoil's router enclave is attested with Tinfoil's V3
+  format: its attestation document, asked of `inference.tinfoil.sh` itself
+  for a fresh nonce, is checked on this computer by Tinfoil's V3 verifier,
+  and carries everything it is checked against, so nothing else is
+  contacted. Each request is then sealed here to its key — post-quantum,
+  with ML-KEM-768 and X25519, which the marks say — and sent over a
+  connection pinned to the TLS key the document binds; Tinfoil sees only
+  ciphertext. It needs Tinfoil's client and its V3 verifier (the AppImage
+  carries both; from source, `tools/install-private-mode.sh`). That the
+  router hands a request only to attested model enclaves is its published
+  code, not something this app checks.
 - **Chutes** (`https://llm.chutes.ai/v1`, or its Anthropic-style proxy
   `https://claude.chutes.ai`): a model whose id ends `-TEE` is sent only
   end-to-end encrypted to one attested Chutes instance — partial privacy,
@@ -825,8 +832,10 @@ On Nano-GPT there are two kinds, and the private model's name says which:
   Mode). Before anything is sent, the enclave — Tinfoil's router — is
   attested: its hardware report, signed by AMD (SEV-SNP) or Intel (TDX),
   and its software release, against Tinfoil's record of it on Sigstore. The
-  request is then sealed on this computer to a key only that enclave holds,
-  and the reply comes back sealed the same way. Nano-GPT relays only
+  request is then sealed on this computer to a key only that enclave holds
+  (X25519: nano-gpt's relay still serves Tinfoil's older attestation, so
+  these aren't post-quantum yet), and the reply comes back sealed the same
+  way. Nano-GPT relays only
   ciphertext: it sees your account, the model, when, how much and the
   cost, never the frames or the names. The enclave is attested again once
   its proof is five minutes old, time asleep included. The default,
@@ -935,7 +944,9 @@ instance's operator, a third-party miner, only ciphertext.
 
 The end-to-end encrypted models need Tinfoil's own client, which the
 AppImage carries and `tools/install-private-mode.sh` installs from source;
-it is pinned by hash (`packaging/private-mode.lock`). Nano-GPT's own client
+it is pinned by hash (`packaging/private-mode.lock`), and so is Tinfoil's V3
+verifier beside it (`packaging/tinfoil-v3.lock`), which Tinfoil's own API is
+attested with. Nano-GPT's own client
 is a Node package run with `npx …@latest`, which would let the party the
 encryption keeps out update the code that holds what you send: it isn't
 used. Checking a `TEE/` model's attestation needs Python's `cryptography`
@@ -956,6 +967,7 @@ protect you from.
 | setlist.fm, with your key | an artist and a date, year or place | a setlist is looked up |
 | Nano-GPT, or the endpoint on the AI tab | file and folder names, chapter times, tracklists, frames | the AI is asked; in Privacy Mode sealed to an attested enclave |
 | Nano-GPT; Intel; NVIDIA; Sigstore; Tinfoil's proxies for AMD's certificates and its GitHub releases | a fresh nonce and the enclave's own evidence: nothing about your videos | Privacy Mode attests an enclave |
+| Tinfoil (`inference.tinfoil.sh`), with Tinfoil chosen | a fresh nonce for its V3 attestation document, no key; nothing else is asked for it | before a request, once the last attestation is five minutes old or past its deadline |
 | RedPill (`api.redpill.ai`), directly | a `TEE/` reply's session id: nothing about your videos, no key | only with *Name the provider behind each TEE reply* on, after a reply whose receipt holds |
 
 Everything goes over https. Plain http is accepted only for this computer,
@@ -1178,9 +1190,9 @@ not bundled: they are the system's own.
 .venv/bin/ruff check .
 ```
 
-The Privacy Mode tests that run Tinfoil's own client skip without it:
-install it (`PYTHON=.venv/bin/python tools/install-private-mode.sh`) to
-run them too. Its verifiers (`core/dcap.py`, `nras.py`, `ethsig.py`,
+The Privacy Mode tests that run Tinfoil's own client, or its V3 verifier,
+skip without them: install both (`PYTHON=.venv/bin/python
+tools/install-private-mode.sh`) to run them too. Its verifiers (`core/dcap.py`, `nras.py`, `ethsig.py`,
 `private_ai.py`'s TEE client, `sealed.py`) are kept line for line with DA
 Assistant's, which they were ported from, and are tested against a real
 attestation captured with Intel's and NVIDIA's collateral

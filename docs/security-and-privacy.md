@@ -27,9 +27,9 @@ What leaves this computer:
   every model and Chutes' `-TEE` models only end-to-end encrypted (see
   [Providers and privacy levels](#providers-and-privacy-levels)).
 - **Attestation requests**, before anything is sent to a private model, to its service
-  and to the services that vouch for the hardware: Intel and NVIDIA, and for Tinfoil's
-  enclaves Tinfoil's and Sigstore's servers. None of them is sent anything about your
-  videos.
+  and to the services that vouch for the hardware: Intel and NVIDIA, and for nano-gpt's
+  `private/` enclaves Tinfoil's and Sigstore's servers; for Tinfoil's own API, to
+  Tinfoil's API alone. None of them is sent anything about your videos.
 - **Only with Name the provider behind each TEE reply on**: the id of a reply's session,
   to RedPill (`api.redpill.ai`).
 
@@ -60,15 +60,15 @@ only on this computer, your local network or a Tor onion service (see
 | The Cover Art Archive (`coverartarchive.org`, and the Internet Archive, where it keeps the pictures) | In the background, for a video matched to a MusicBrainz release that has no cover beside it or inside it — with its switch on | The release's id, and the same name, version and project page | Anything else about the video. A video marked Private is never looked up, not even for its cover |
 | setlist.fm (`api.setlist.fm`) | **Search setlist.fm**, **Just Figure It Out**, Identify Library's setlist.fm method, and **Test** on the setlist.fm tab — with its switch on | An artist's name and a date, year or place, usually from the video's name; your setlist.fm key | Frames, the Nano-GPT key |
 | The AI endpoint: Nano-GPT (`nano-gpt.com`), Chutes (`llm.chutes.ai`, or `claude.chutes.ai`), Anthropic (`api.anthropic.com`), or another OpenAI-compatible service set on the AI tab | **Ask AI**, **Read the Menu** and **Just Figure It Out** in Detect Chapters, Identify Library's AI methods (and a video's right-click Identify), **Romanise Titles**, and **Test** on the AI tab — with the AI's switch on | Chapter times, file and folder names, tracklists and frames (or the titles to romanise), the model's name, and that provider's key: to Anthropic as its `x-api-key`, to everyone else as a bearer token | Anything for a video marked Private. In Privacy Mode: anything at all to the ordinary model. Chutes' `-TEE` models: anything in the clear (they go to `api.chutes.ai`, below) |
-| Tinfoil's API (`inference.tinfoil.sh`) | The same buttons, with Tinfoil chosen | Every request sealed end to end to Tinfoil's attested router (EHBP), over a connection pinned to the TLS key its attestation binds; in the clear only the Tinfoil key and the request's headers. Tinfoil sees your account, the model, timing, sizes and cost | The text: only the attested router can open it |
+| Tinfoil's API (`inference.tinfoil.sh` alone) | The same buttons, with Tinfoil chosen; and its V3 attestation document, for a random nonce of the app's (no key), before a request once the attestation is five minutes old or past the deadline the document names, and on **Check Attestation** | Every request sealed end to end to Tinfoil's attested router (EHBP) - post-quantum, with ML-KEM-768 and X25519 - over a connection pinned to the TLS key its attestation binds; in the clear only the Tinfoil key and the request's headers. Tinfoil sees your account, the model, timing, sizes and cost | The text: only the attested router can open it. Nothing is fetched from GitHub, AMD, Intel, Sigstore or Tinfoil's other services for it: the document carries what it is checked against |
 | Chutes' end-to-end encryption (`api.chutes.ai`) | Before each request to a Chutes `-TEE` model, and with it | Discovery of the model's instances (their keys and single-use nonces) and an instance's own evidence, with the Chutes key; the whole model's evidence for a nonce of the app's and Chutes' published measurements, with no key; then the request, sealed to one attested instance with ML-KEM-768, with the key, the model's and the instance's ids and the nonce in its headers. Chutes sees your account, the model, timing, sizes and cost | The text: only the instance the request is sealed to can open it, and its operator, a third-party miner, sees ciphertext |
 | The AI endpoint's model lists | **List Models** and **List Private Models** on the AI tab and the Privacy tab; and for Tinfoil and Chutes, before a request with frames, to see whether the model can look at pictures | For List Models, the key, if there is one, so that the prices are yours (Anthropic's list needs it) | Tinfoil's and Chutes' lists (`inference.tinfoil.sh/v1/models`, `llm.chutes.ai/v1/models`) are public and fetched with no key; so are nano-gpt's lists of its private and TEE models, for List Private Models |
 | A web search, which Nano-GPT runs for the model (Kagi by default, Perplexity or LinkUp) | When the AI is asked to look a show up, with the web search's switch on, on Nano-GPT's endpoint, outside Privacy Mode | Nano-GPT has the search provider search the web about the show — the artist, tour and venue | Never in Privacy Mode: Nano-GPT would have to read the request to search for it |
 | nano-gpt's TEE checks (Privacy Mode, `TEE/` models) | Before an operation's first request, again before a request once that is 15 minutes old, on **Check Attestation**, and after each reply | For an attestation, the model's name and a random nonce — one for the model's own report and one for RedPill's gateway's; for a reply's check, its id or receipt id, and the route its headers named. The Nano-GPT key | Your videos: those go with the request itself |
 | nano-gpt's Private Mode relay (Privacy Mode, `private/` models) | Before each request (a preflight that names the model), and with it | The request sealed end to end; nano-gpt sees your account, the model, when, how much and the cost | The text: only the attested enclave can open it |
-| Intel (`api.trustedservices.intel.com`, `certificates.trustedservices.intel.com`) | When a `TEE/` model or a Chutes instance is attested, and by Tinfoil's client for an Intel TDX enclave | Which platform the quote comes from, to fetch Intel's signed TCB information, revocation lists and quoting enclave identity | No key, nothing about your videos |
+| Intel (`api.trustedservices.intel.com`, `certificates.trustedservices.intel.com`) | When a `TEE/` model or a Chutes instance is attested, and by Tinfoil's client for an Intel TDX enclave behind nano-gpt's relay | Which platform the quote comes from, to fetch Intel's signed TCB information, revocation lists and quoting enclave identity | No key, nothing about your videos |
 | NVIDIA (`nras.attestation.nvidia.com`) | When a `TEE/` model with GPUs, or a Chutes instance, is attested | The GPU evidence nano-gpt or Chutes relayed, with the nonce its quote binds; and a request for NVIDIA's public keys | No key, nothing about your videos |
-| Tinfoil (`atc.tinfoil.sh`, `github-proxy.tinfoil.sh`, `kds-proxy.tinfoil.sh`) and Sigstore (`tuf-repo-cdn.sigstore.dev`) | When a `private/` enclave or Tinfoil's router is attested: before an operation's first request, again once its attestation is five minutes old, and on **Check Attestation** | For Tinfoil's router, a request for its attestation bundle naming the host; requests for the router's release and its Sigstore record, for AMD's certificate for the enclave's processor, and for Sigstore's trust root | No key, nothing about your videos. A `private/` enclave's own report comes through nano-gpt's relay |
+| Tinfoil (`github-proxy.tinfoil.sh`, `kds-proxy.tinfoil.sh`) and Sigstore (`tuf-repo-cdn.sigstore.dev`) | When a `private/` enclave is attested: before an operation's first request, again once its attestation is five minutes old, and on **Check Attestation** | Requests for the router's latest release and its Sigstore record, for AMD's certificate for the enclave's processor, and for Sigstore's trust root | No key, nothing about your videos. A `private/` enclave's own report comes through nano-gpt's relay. Tinfoil's own API asks none of these: its document carries its own |
 | RedPill (`api.redpill.ai`) | Only with **Name the provider behind each TEE reply** on (Settings → Privacy, off by default), after a `TEE/` reply whose signed receipt holds, at most once a session | The session's id, which the receipt names | Your videos and any key. It goes directly, not through Nano-GPT: RedPill sees this computer's internet address, or the proxy's, and that one of its models was used around then. See [Naming the provider](#naming-the-provider-behind-a-tee-reply) |
 | Your web browser | When you click a link (setlist.fm's credit, About's) | The link, handed to the browser | A link to plain http on the internet is not opened at all |
 
@@ -247,22 +247,39 @@ nothing is sent: it never falls back to the ordinary one.
 ### Tinfoil (preliminary)
 
 With Tinfoil chosen, every model goes only end-to-end encrypted, Privacy Mode or not.
-Before anything is sent, Tinfoil's router is attested from Tinfoil's own attestation
-service, `https://atc.tinfoil.sh`, never through a router address its client looks up by
-itself: the bundle for this host, checked by Tinfoil's client (its hardware report
-against AMD's or Intel's root, its release against Sigstore's record), and refused
-unless it is this host's and names the TLS key the router's enclave holds. Each request
-is then sealed on this computer to the router's key and sent to
-`https://inference.tinfoil.sh/v1/chat/completions` over a connection pinned to that TLS
-key: the key is checked as the handshake completes, before a byte of the request leaves,
-behind a proxy's tunnel too, and a mismatch sends nothing and attests again. Only a reply
-that came back sealed is opened, and a stream only with its end. The router is attested
-again once its proof is five minutes old. The prompt cache's secret is the app's own,
-random, held in memory for the operation alone. Tinfoil sees your account, the model,
-timing, sizes and cost, never the text. What the app does not check: that the router
-hands your request only to attested model enclaves, which is its published code. It
-needs Tinfoil's client, as the `private/` models do. Labelled preliminary, as SealedLore
-labels it: built against Tinfoil's public captures and tried with its author's account.
+Before anything is sent, Tinfoil's router is attested with Tinfoil's V3 attestation
+format, which its routers alone accept from January 2027: the app fetches the
+attestation document from `inference.tinfoil.sh` itself - the address the key is for -
+for a fresh random nonce, through its own connection (https only, no redirect followed,
+gzip or deflate at most, 4 MB and a minute at most, no key), and checks it on this
+computer with Tinfoil's verifier, tinfoil 0.16.1, in a process of its own: the hardware
+report (AMD SEV-SNP or Intel TDX) against the vendor's roots, the release against its
+Sigstore record, pinned to the router's repository, and the document bound to the app's
+nonce, naming a TLS key and the keys to seal to. The document carries the certificates
+and records it is checked against, so nothing else is contacted for it: not GitHub, AMD,
+Intel, Sigstore or Tinfoil's other services. Its release is the one that record names;
+whether it is Tinfoil's latest is not looked up on this path. The whole attestation is
+given three minutes, the check itself 30 seconds. Without the verifier (from source,
+`tools/install-private-mode.sh` installs it; the AppImage carries it) nothing is sent,
+and nothing falls back to the older attestation.
+
+Each request is then sealed on this computer with ML-KEM-768 and X25519 (post-quantum) to
+the key the document offers for it, or, only where this computer's cryptography library
+has no ML-KEM, to its X25519 key; a post-quantum key that does not check out is refused,
+never passed over. The app says which: "post-quantum" or "X25519 only", in Settings'
+**Check Attestation**, the provider's label, Detect Chapters' answer, each reply's mark
+and every request in **Help → What Was Sent**. The request goes to
+`https://inference.tinfoil.sh/v1/chat/completions` over a connection pinned to the TLS
+key the document binds: the key is checked as the handshake completes, before a byte of
+the request leaves, behind a proxy's tunnel too, and a mismatch sends nothing and attests
+again. Only a reply that came back sealed is opened, and a stream only with its end. The
+attestation is used again for five minutes at most, and never past the deadline the
+document names. The model list and the document are the only requests sent unsealed, and
+carry no key. The prompt cache's secret is the app's own, random, held in memory for the
+operation alone. Tinfoil sees your account, the model, timing, sizes and cost, never the
+text. What the app does not check: that the router hands your request only to attested
+model enclaves, which is its published code. Labelled preliminary, as SealedLore labels
+it: built against Tinfoil's public captures and tried with its author's account.
 
 ### Chutes' `-TEE` models (preliminary)
 
@@ -310,9 +327,12 @@ nano-gpt's Private Mode models run in enclaves operated by Tinfoil. Before anyth
 sent, the enclave is attested: its hardware report (AMD SEV-SNP or Intel TDX) against
 the vendor's root, and its software release against Sigstore's record of Tinfoil's
 releases (one older than the latest is named). Each request is then sealed on this
-computer to a key only that enclave holds, and the reply comes back sealed the same way.
-nano-gpt relays ciphertext: it sees your account, the model, when, how much and the cost,
-never the frames or the names.
+computer to a key only that enclave holds (X25519, which the marks say), and the reply
+comes back sealed the same way. nano-gpt relays ciphertext: it sees your account, the
+model, when, how much and the cost, never the frames or the names. nano-gpt's relay
+serves only Tinfoil's older attestation format, so these models are attested with it, as
+before, until nano-gpt's relay serves the V3 format; Tinfoil's own API uses V3 already
+(above).
 
 - The enclave is attested again before a request once its attestation is five minutes
   old (time the computer spent asleep counts), and when it says its key has changed.
@@ -462,7 +482,7 @@ NEAR AI, 0G, Tinfoil's router — beside its mark: *✓ TEE, verified · run by 
 | Covers | `~/.local/share/da-media-browser/artwork/` |
 | Settings | `~/.local/share/da-media-browser/settings.json` |
 | Each AI provider's key and the server it was entered for, and the setlist.fm key | your desktop's keyring, under `da-media-browser` |
-| Tinfoil's client, when the app runs from source | `~/.local/share/da-media-browser/private-mode/` |
+| Tinfoil's client and its V3 verifier, when the app runs from source | `~/.local/share/da-media-browser/private-mode/` and `~/.local/share/da-media-browser/tinfoil-v3/` |
 | Sigstore's trust root, once a `private/` model has been attested | Tinfoil's client keeps it in `sigstore-python`'s own folders, `~/.local/share/sigstore-python` and `~/.cache/sigstore-python` |
 | Screenshots you take (`S`) | `Pictures/DA Media Browser` |
 | Exports you make (catalogs, chapters, songs as audio) | where you choose — never inside a library folder |
@@ -543,7 +563,9 @@ other user can enter, where there is one.
   the gateway's word.
 - **End-to-end encryption rests on the enclave**: on Tinfoil's software, measured and
   checked against its published release, and on AMD's or Intel's hardware and the keys
-  they vouch for. nano-gpt, or Tinfoil, still sees your account, and when, and how much,
+  they vouch for. nano-gpt's `private/` models are sealed with X25519 alone, which a
+  future quantum computer could open from a recording; Tinfoil's own API seals
+  post-quantum. nano-gpt, or Tinfoil, still sees your account, and when, and how much,
   you send. That Tinfoil's router passes a request only to attested model enclaves is
   its published code.
 - **Chutes' end-to-end encryption is partial**: that only the model reads your text rests
