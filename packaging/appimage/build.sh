@@ -18,6 +18,8 @@
 #     hundreds of megabytes this app never imports;
 #   - Privacy Mode's end-to-end encryption client, Tinfoil's SDK, from
 #     packaging/private-mode.lock, beside the Python it runs on;
+#   - Tinfoil's V3 verifier, tinfoil 0.16.1 alone, from
+#     packaging/tinfoil-v3.lock, in a folder of its own beside that;
 #   - the X11 helper libraries Qt's xcb plugin needs and many systems lack,
 #     taken from Debian 11 (built for glibc <= 2.17) rather than from
 #     whatever machine runs this script - a host's copy can need a newer
@@ -71,6 +73,8 @@ REQUIREMENTS="$HERE/requirements.txt"
 BUILD_REQUIREMENTS="$HERE/build-requirements.txt"
 # Tinfoil's SDK and all it needs, each by version and hash.
 PRIVATE_MODE_LOCK="$REPO/packaging/private-mode.lock"
+# Tinfoil's V3 verifier, tinfoil 0.16.1 alone, by version and hash.
+TINFOIL_V3_LOCK="$REPO/packaging/tinfoil-v3.lock"
 
 DEBIAN_POOL="https://deb.debian.org/debian/pool/main"
 DEBIAN_LIBS=(
@@ -299,6 +303,83 @@ assert cryptography.__file__.startswith(sys.argv[2]), cryptography.__file__
 print("  " + message + ", with the app's cryptography")
 CLIENT
 
+log "Tinfoil's V3 verifier"
+# Which Tinfoil's own API is attested with: tinfoil 0.16.1 alone, by hash, in a folder
+# of its own beside the client's, where AppRun points the app
+# (DA_MEDIA_BROWSER_TINFOIL_V3). It cannot share a process with the tinfoil 0.15.0
+# nano-gpt's relay needs (above): its verifier runs in a process of its own on
+# private-mode/'s packages (mediabrowser/core/tinfoil_v3.py).
+TINFOIL_V3="$APPDIR/opt/python3.12/tinfoil-v3"
+"${PIP[@]}" --require-hashes --only-binary=:all: --no-deps \
+    --target "$TINFOIL_V3" -r "$TINFOIL_V3_LOCK"
+rm -rf "$TINFOIL_V3/bin"
+# The build stops unless that folder holds tinfoil 0.16.1 and nothing else, and what it
+# asks for is in private-mode/ (or the image's own site-packages) at a version it takes.
+"$PYTHON" -I -B - "$TINFOIL_V3" "$PRIVATE_MODE" "$SITE" <<'V3_ALONE'
+import importlib.metadata as md
+import pathlib
+import re
+import sys
+
+folder, packages = pathlib.Path(sys.argv[1]), sys.argv[2:]
+held = sorted(p.name for p in folder.iterdir())
+if held != ["tinfoil", "tinfoil-0.16.1.dist-info"]:
+    sys.exit(f"the V3 verifier's folder holds {held}, not tinfoil 0.16.1 alone")
+
+
+def norm(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def version(text):
+    return tuple(int(part) for part in re.findall(r"\d+", text))
+
+
+have = {}
+for path in reversed(packages):     # private-mode/ ahead of site-packages, as at run time
+    for dist in md.distributions(path=[path]):
+        have[norm(dist.metadata["Name"])] = dist.version
+(dist,) = md.distributions(path=[str(folder)])
+for text in dist.requires or []:
+    if re.search(r";\s*extra\s*==", text):
+        continue
+    found = re.fullmatch(r"([A-Za-z0-9_.-]+)>=([0-9.]+)", text.strip())
+    if not found:
+        sys.exit(f"tinfoil 0.16.1 asks for {text!r}, which this build doesn't read")
+    name, floor = norm(found.group(1)), found.group(2)
+    if name not in have or version(have[name]) < version(floor):
+        sys.exit(f"tinfoil 0.16.1 needs {text}; the image has {name} {have.get(name)}")
+print("  tinfoil 0.16.1 alone, what it asks for in the image")
+V3_ALONE
+# And it runs as the app runs it: the image's own Python, the app's own runner, the
+# folder above and private-mode/ after it, verifying the recorded V3 document as of when
+# it was received; its post-quantum key loads with the bundled cryptography; and the
+# client's own tinfoil is still the relay's 0.15.0. (What it compiles here is removed
+# with every other __pycache__ below, before the image's bytecode is made.)
+"$PYTHON" -I -B - "$TINFOIL_V3" "$REPO/tests/data/tinfoil" <<'V3_RUNS'
+import datetime as dt
+import importlib.metadata as md
+import json
+import pathlib
+import sys
+
+import mediabrowser  # noqa: F401  (puts private-mode/ first, as the app does)
+from mediabrowser.core import sealed, tinfoil_v3
+
+folder, data = sys.argv[1], pathlib.Path(sys.argv[2])
+record = json.loads((data / "v3_capture.json").read_text(encoding="utf-8"))
+facts = tinfoil_v3.verify((data / "v3_document.json").read_bytes(),
+                          bytes.fromhex(record["nonce"]), folder,
+                          paths=sealed.client_folders(),
+                          at=dt.datetime.fromisoformat(record["received_at"]))
+key, suite = tinfoil_v3.sealing_key(facts)
+if suite != tinfoil_v3.MLKEM768_X25519:
+    sys.exit(f"the recorded document's key seals with {suite}, not post-quantum")
+if md.version("tinfoil") != "0.15.0":
+    sys.exit(f"the client's own tinfoil is {md.version('tinfoil')}, not the relay's 0.15.0")
+print(f"  V3 verifier: {facts.code_tag} on {facts.hardware}, sealed {suite}")
+V3_RUNS
+
 log "Trimming what the app never loads"
 QT="$SITE/PySide6"
 # Qt's developer tools and headers: designer, linguist, the QML tooling.
@@ -356,6 +437,11 @@ STDLIB="$("$PYTHON" -s -c 'import sysconfig; print(sysconfig.get_paths()["stdlib
     -s "$APPDIR" -p / "$PRIVATE_MODE" >/dev/null
 [ -f "$PRIVATE_MODE/tinfoil/__pycache__/__init__.cpython-312.pyc" ] \
     || { echo "Privacy Mode's client ($PRIVATE_MODE) wasn't compiled" >&2; exit 1; }
+# And Tinfoil's V3 verifier, which its process loads on every attestation.
+"$PYTHON" -s -m compileall -q --invalidation-mode unchecked-hash \
+    -s "$APPDIR" -p / "$TINFOIL_V3" >/dev/null
+[ -f "$TINFOIL_V3/tinfoil/verifier/__pycache__/__init__.cpython-312.pyc" ] \
+    || { echo "Tinfoil's V3 verifier ($TINFOIL_V3) wasn't compiled" >&2; exit 1; }
 
 log "Smoke test"
 # Builds the actual window offscreen, with its own data directory so the

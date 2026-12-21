@@ -13,7 +13,7 @@ PYTHON="$HERE/opt/python3.12/bin/python3.12"
 # would have had anyway (mediabrowser/core/hostenv.py). Each such variable is
 # named here, with its value from before beside it; one named with nothing
 # beside it was unset, and stays unset for them. Only variables set below.
-export APPIMAGE_HOST_ENV_KEYS="LD_LIBRARY_PATH PYTHONHOME PYTHONPATH SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE"
+export APPIMAGE_HOST_ENV_KEYS="LD_LIBRARY_PATH PYTHONHOME PYTHONPATH SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE DA_MEDIA_BROWSER_TINFOIL_V3"
 if [ -n "${LD_LIBRARY_PATH+set}" ]; then
     export APPIMAGE_HOST_LD_LIBRARY_PATH="$LD_LIBRARY_PATH"
 fi
@@ -32,6 +32,9 @@ fi
 if [ -n "${REQUESTS_CA_BUNDLE+set}" ]; then
     export APPIMAGE_HOST_REQUESTS_CA_BUNDLE="$REQUESTS_CA_BUNDLE"
 fi
+if [ -n "${DA_MEDIA_BROWSER_TINFOIL_V3+set}" ]; then
+    export APPIMAGE_HOST_DA_MEDIA_BROWSER_TINFOIL_V3="$DA_MEDIA_BROWSER_TINFOIL_V3"
+fi
 
 # X11 helper libraries many systems lack (libxcb-cursor above all, which Qt
 # 6.5+ needs before it will load the xcb plugin). Built for an old glibc, so
@@ -41,6 +44,9 @@ fi
 export LD_LIBRARY_PATH="$HERE/usr/lib/x11${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # The host's Python settings must not leak into the bundled interpreter.
 unset PYTHONHOME PYTHONPATH
+# Tinfoil's V3 verifier, tinfoil 0.16.1 alone in a folder of its own: always the
+# AppImage's own (mediabrowser/core/tinfoil_direct.py, tinfoil_v3.py).
+export DA_MEDIA_BROWSER_TINFOIL_V3="$HERE/opt/python3.12/tinfoil-v3"
 
 # The bundled Python's OpenSSL was built on a different distribution, so the
 # CA paths compiled into it (/etc/pki/tls/...) do not exist on most systems.

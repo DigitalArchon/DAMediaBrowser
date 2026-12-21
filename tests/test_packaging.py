@@ -249,3 +249,45 @@ def test_a_base_with_another_sum_is_never_taken(tmp_path):
                               "https://example.org/wrong")
     assert done.returncode != 0 and not target.exists()
     assert "pinned sum" in done.stderr
+
+
+# --- Tinfoil's V3 verifier in the AppImage -------------------------------------------
+
+
+def test_the_appimage_carries_the_v3_verifier_alone_by_hash():
+    """tinfoil 0.16.1 alone, by hash from packaging/tinfoil-v3.lock, in a folder of its
+    own beside Privacy Mode's client; the build stops unless the folder holds that and
+    nothing else, and the image meets what it asks for. As DA Assistant's (c6aa43b)."""
+    text = BUILD.read_text(encoding="utf-8")
+    assert 'TINFOIL_V3_LOCK="$REPO/packaging/tinfoil-v3.lock"' in text
+    assert 'TINFOIL_V3="$APPDIR/opt/python3.12/tinfoil-v3"' in text
+    joined = re.sub(r"\s*\\\n\s*", " ", text)
+    assert ('"${PIP[@]}" --require-hashes --only-binary=:all: --no-deps '
+            '--target "$TINFOIL_V3" -r "$TINFOIL_V3_LOCK"') in joined
+    assert "not tinfoil 0.16.1 alone" in text
+    assert "tinfoil 0.16.1 needs {text}; the image has" in text
+
+
+def test_the_build_verifies_the_recorded_document_as_the_app_would():
+    text = BUILD.read_text(encoding="utf-8")
+    start = text.index("<<'V3_RUNS'")
+    check = text[start:text.index("\nV3_RUNS\n", start)]
+    for words in ("tinfoil_v3.verify(", "paths=sealed.client_folders()",
+                  'at=dt.datetime.fromisoformat(record["received_at"])',
+                  "tinfoil_v3.sealing_key(facts)", "suite != tinfoil_v3.MLKEM768_X25519",
+                  'md.version("tinfoil") != "0.15.0"'):
+        assert words in check
+    # Before the image's bytecode is made, which removes what the check compiled; and
+    # the folder compiled with the rest.
+    assert start < text.index('find "$APPDIR" -name "__pycache__" -type d -prune')
+    assert '-s "$APPDIR" -p / "$TINFOIL_V3"' in text
+
+
+def test_apprun_names_the_verifier_and_hands_children_back_what_they_had():
+    from mediabrowser.core import tinfoil_direct
+
+    apprun = (ROOT / "packaging" / "appimage" / "AppRun").read_text(encoding="utf-8")
+    assert (f'export {tinfoil_direct.FOLDER_VARIABLE}='
+            f'"$HERE/opt/python3.12/tinfoil-v3"') in apprun
+    keys = re.search(r'export APPIMAGE_HOST_ENV_KEYS="([^"]*)"', apprun)[1].split()
+    assert tinfoil_direct.FOLDER_VARIABLE in keys
