@@ -142,6 +142,13 @@ def test_no_advisory_the_private_mode_client_is_floored_for_is_undone():
         assert _version(pins[name]) >= _version(fixed), advisory
 
 
+
+def test_the_build_uses_no_setuptools_an_advisory_names():
+    """setuptools builds the app's own package for the AppImage (build-requirements.txt):
+    84.1.0 fixes GHSA-xmj3-9gf7-h52w and GHSA-grgh-hr87-3jpw."""
+    pins = _pins("packaging/appimage/build-requirements.txt")
+    assert _version(pins["setuptools"]) >= (84, 1, 0)
+
 def test_the_builds_smoke_test_reads_no_keyring():
     """The smoke test opens the window, which reads the keys from the keyring: on a build
     host whose keyring is locked and has no one to unlock it, that waited for ever. It runs
