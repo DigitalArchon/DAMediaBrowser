@@ -54,8 +54,7 @@ jobs:
 
       # PySide6's wheels link against these, and Qt's offscreen platform needs them
       # with no display. ffmpeg for the tests that cut and measure real audio; the
-      # ones that need mpv's or Xvfb's real programs, mkvmerge or Tinfoil's client
-      # skip without them.
+      # ones that need mpv's or Xvfb's real programs or mkvmerge skip without them.
       - name: System libraries and ffmpeg
         run: |
           for attempt in 1 2 3; do
@@ -71,6 +70,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]" "ruff==0.16.10"
+
+      # Privacy Mode's client and Tinfoil's V3 verifier, from their locks by hash, as a
+      # source install has them (into the data folder the app looks in): without them the
+      # tests of the sealed clients and of Tinfoil's V3 attestation skip.
+      - name: Privacy Mode's client and Tinfoil's V3 verifier
+        run: PYTHON=python tools/install-private-mode.sh
 
       - name: Lint
         run: ruff check .
