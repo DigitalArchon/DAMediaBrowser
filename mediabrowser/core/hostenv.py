@@ -21,6 +21,14 @@ variables are set for the app alone:
 
 host_env() undoes all of it, for every program the app starts. As DA
 Assistant's assistant/hostenv.py, which is the reference for every DA app.
+
+Which environment it starts from (no_telemetry.py): a program that is part of the
+app's own work - mpv, ffmpeg and ffprobe, gio, its helpers - gets the sealed one,
+host_env(): every switch that could turn telemetry on taken out, every off switch
+set. A program the app merely opens for the user - their browser on a link, a folder
+in their file manager (open_with_desktop) - gets user_env(): the environment as it was
+before the app sealed its own, with their own settings in it (an OTEL_ setting they
+made for their own tools is theirs). As DA Vibe Manager's hostenv.user_env().
 """
 
 from __future__ import annotations
@@ -28,6 +36,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+
+from mediabrowser import no_telemetry
 
 PREFIX = "APPIMAGE_HOST_"
 KEYS = "APPIMAGE_HOST_ENV_KEYS"
@@ -81,17 +91,25 @@ def host_env(environ=None) -> dict:
     return env
 
 
+def user_env() -> dict:
+    """The environment for a program the app opens on the user's behalf (their browser,
+    their file manager): the user's own, as it was before the app sealed its own
+    (no_telemetry.user_environment), without the AppImage's and the app's (host_env)."""
+    return host_env(no_telemetry.user_environment())
+
+
 def open_with_desktop(target: str) -> bool | None:
     """Open `target` - a web address, or a folder's file:// address - with the
-    desktop's own handler for it, started with the host's environment: xdg-open,
-    as Qt's own QDesktopServices would start it, but not with the app's
+    desktop's own handler for it, started with the user's environment (user_env):
+    xdg-open, as Qt's own QDesktopServices would start it, but not with the app's
     environment. None when there is no xdg-open to start it with (the caller
     falls back to QDesktopServices); whether it started otherwise."""
-    program = shutil.which("xdg-open", path=host_env().get("PATH"))
+    env = user_env()
+    program = shutil.which("xdg-open", path=env.get("PATH"))
     if program is None:
         return None
     try:
-        _start([program, target], host_env())
+        _start([program, target], env)
     except OSError:
         return False
     return True

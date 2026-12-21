@@ -41,7 +41,10 @@ def test_every_source_file_carries_the_licence():
     assert "GNU GENERAL PUBLIC LICENSE" in (ROOT / "LICENSE").read_text(encoding="utf-8")
     assert 'license = "GPL-3.0-or-later"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     header = "SPDX-License-Identifier: GPL-3.0-or-later"
+    # Kept byte for byte with every DA app's copy, which carries no header of its own
+    # (tests/test_shared_code.py); the repository's licence is its licence too.
+    shared = {ROOT / "mediabrowser" / "no_telemetry.py"}
     missing = [str(path) for folder in ("mediabrowser", "tests")
                for path in (ROOT / folder).rglob("*.py")
-               if header not in path.read_text(encoding="utf-8")]
+               if path not in shared and header not in path.read_text(encoding="utf-8")]
     assert not missing

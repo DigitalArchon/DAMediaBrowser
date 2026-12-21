@@ -70,6 +70,17 @@ def _unanswered_file_dialogs_fail(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def users_environment_is_this_tests(monkeypatch):
+    """What the app opens for the user gets the environment as it was before the package
+    sealed its own (no_telemetry.user_environment, hostenv.user_env): in a test, the
+    environment as the test sets it. A test of the kept copy itself sets one of its own.
+    As DA Vibe Manager's conftest."""
+    from mediabrowser import no_telemetry
+
+    monkeypatch.setattr(no_telemetry, "_BEFORE", None)
+
+
+@pytest.fixture(autouse=True)
 def memory_keyring():
     """No test may read or write the real keyring."""
     backend = MemoryKeyring()

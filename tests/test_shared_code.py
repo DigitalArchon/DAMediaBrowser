@@ -10,6 +10,8 @@ is made in the canonical copy first, then carried here.
 - sdk_guard.py and tinfoil_v3.py are SealedLore's (providers/sdk_guard.py, and
   providers/tinfoil_v3.py, Tinfoil's V3 verifier's runner), but their docstrings and
   imports.
+- mediabrowser/no_telemetry.py is SealedLore's (no_telemetry.py), byte for byte: every DA
+  app carries the same file.
 - sealed.py and private_ai.py's TEE part are DA Assistant's (assistant/sealed.py and
   privacy.py), but their imports, the transport (netguard's Session for DA Assistant's
   requests session), and the app's own hooks: what this app has that DA Assistant has
@@ -283,15 +285,17 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def sealedlores(name: str) -> str:
-    """SealedLore's copy of `name`: its working tree's, or the commit SEALEDLORE_REF
-    names."""
+def sealedlores(name: str, folder: str = "providers") -> str | None:
+    """SealedLore's copy of `name` (in src/sealedlore/`folder`): its working tree's, or
+    the commit SEALEDLORE_REF names; None where that has none."""
     ref = os.environ.get("SEALEDLORE_REF", "").strip()
     if not ref:
-        return read(SEALEDLORE / name)
-    return subprocess.run(["git", "-C", str(SEALEDLORE), "show",
-                           f"{ref}:src/sealedlore/providers/{name}"],
-                          check=True, capture_output=True, text=True).stdout
+        path = SEALEDLORE.parent / folder / name if folder else SEALEDLORE.parent / name
+        return read(path) if path.is_file() else None
+    found = subprocess.run(["git", "-C", str(SEALEDLORE), "show",
+                            f"{ref}:src/sealedlore/{folder + '/' if folder else ''}{name}"],
+                           capture_output=True, text=True)
+    return found.stdout if found.returncode == 0 else None
 
 
 def assistants(name: str) -> str:
@@ -315,6 +319,16 @@ def test_the_verifiers_are_da_toolkits_copy(name):
 @pytest.mark.parametrize("name", ("sdk_guard.py", "tinfoil_v3.py"))
 def test_the_sdk_guard_and_the_v3_runner_are_sealedlores_copies(name):
     same(comparable(read(HERE / name)), comparable(sealedlores(name)), name, "SealedLore")
+
+
+@pytest.mark.skipif(not SEALEDLORE.is_dir(), reason="SealedLore's repository isn't beside this one")
+def test_no_telemetry_is_sealedlores_copy_byte_for_byte():
+    canonical = sealedlores("no_telemetry.py", folder="")
+    if canonical is None:
+        pytest.skip("SealedLore's copy at SEALEDLORE_REF has no no_telemetry.py")
+    ours = (HERE.parent / "no_telemetry.py").read_text(encoding="utf-8")
+    same(ours.splitlines(), canonical.splitlines(), "no_telemetry.py", "SealedLore")
+    assert ours == canonical, "the same lines, but not the same bytes"
 
 
 @pytest.mark.skipif(not ASSISTANT.is_dir(), reason="DA Assistant's repository isn't beside this one")

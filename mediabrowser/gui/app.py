@@ -177,7 +177,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv if argv is None else argv)
     parser = argparse.ArgumentParser(prog="mediabrowser")
     parser.add_argument("--library", default=None, help="open this library folder on start")
+    parser.add_argument("--check-telemetry", action="store_true",
+                        help="say whether anything could send telemetry from the app, and end")
     options, qt_arguments = parser.parse_known_args(arguments[1:])
+    if options.check_telemetry:
+        return check_telemetry()
 
     store.migrate_legacy_library()
     # Libraries stored apart before overlapping ones shared their videos.
@@ -217,6 +221,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     return _leave(app.exec())
+
+
+def check_telemetry() -> int:
+    """What, if anything, could send telemetry from the app (no_telemetry.problems): said
+    on the terminal, without opening the window. The app sealed its environment as it
+    was imported, so this is what it runs with. 0 when nothing could, else 1."""
+    from mediabrowser import no_telemetry
+
+    found = no_telemetry.problems()
+    for problem in found:
+        print(problem)
+    if not found:
+        print("DA Media Browser sends no telemetry: nothing in its environment can switch "
+              "any on, every off switch is set, and no telemetry code is loaded.")
+    return 1 if found else 0
 
 
 def _leave(code: int) -> int:
