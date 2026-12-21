@@ -139,6 +139,9 @@ class ChapterEditor(QWidget):
         self.title = QLabel()
         self.title.setObjectName("detailTitle")
         self.title.setTextFormat(Qt.PlainText)
+        # Onto a second line rather than wider: in one, a long name set how
+        # narrow the window could be while editing (as the detail page's does).
+        self.title.setWordWrap(True)
         self.undo_button = QPushButton("Undo")
         self.undo_button.setToolTip("Take back the last change to the chapters (Ctrl+Z)")
         self.undo_button.clicked.connect(self.undo)

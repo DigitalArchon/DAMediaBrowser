@@ -12,8 +12,8 @@ saved ones - the window fills it (playlists_menu). The whole queue plays
 as audio or as video, and the Audio / Video button switches it - what's
 playing too, from the same moment.
 
-The panel can be as narrow as 190 pixels, which is what it gets on a
-1280x800 screen: its buttons go on as many rows as that takes (FlowLayout),
+The panel can be made as narrow as 190 pixels (a 1280x800 screen once left
+it no wider): its buttons go on as many rows as that takes (FlowLayout),
 each read in full, rather than all on one row cut down to "S…e".
 """
 

@@ -13,7 +13,7 @@ import os
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, QStandardPaths, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEvent, QSize, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -147,6 +147,27 @@ SORT_MODES = (
     ("chapters", "Chapter count", lambda pair: -len(pair[1]["chapters"])),
     ("named", "Least named", lambda pair: naming.status(pair[1]).fraction),
 )
+
+
+class Pages(QStackedWidget):
+    """The main area's pages, of which only the one on show sets how narrow
+    the window can be. A QStackedWidget is as narrow as its widest page lets
+    it be, on show or not, and Manual Edit's - the video and the chapters side
+    by side - made the window at least 1283 pixels wide, more than a 1280x800
+    screen has, on every page. Manual Edit hides the queue while it is open,
+    which leaves it the room it needs."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.currentChanged.connect(lambda _index: self.updateGeometry())
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        page = self.currentWidget()
+        if page is not None:
+            # As a layout reads a widget's: a minimum set on it outright, else its hint.
+            hint.setWidth(page.minimumWidth() or max(0, page.minimumSizeHint().width()))
+        return hint
 
 
 class MainWindow(QMainWindow):
@@ -368,7 +389,7 @@ class MainWindow(QMainWindow):
         self.detail.merge_requested.connect(self.merge_with_next)
         self.detail.nudge_requested.connect(self.nudge_chapter_start)
 
-        self.pages = QStackedWidget()
+        self.pages = Pages()
         self.pages.addWidget(self.shelf)
         self.pages.addWidget(self.detail)
 
@@ -2675,8 +2696,9 @@ class MainWindow(QMainWindow):
         start = self.playhead_of(video_id) or 0.0
         # One mpv at a time: the editor's is the one now.
         self.stop_playback()
-        self.pages.setCurrentIndex(PAGE_EDITOR)
+        # The queue out of the way first: the editor needs its room (Pages).
         self._set_editing(True)
+        self.pages.setCurrentIndex(PAGE_EDITOR)
         self.editor.open(video_id, video, start)
 
     def _set_editing(self, on: bool) -> None:

@@ -65,11 +65,49 @@ def _settle(app):
 
 class TestWidth:
     def test_manual_edit_does_not_set_how_narrow_the_window_can_be(self, window):
-        # Every page of the main area sets the narrowest the window can be;
-        # the editor's chapter buttons, in one row, made it the widest.
+        # Manual Edit's page sets the narrowest the window can be while it is
+        # open; the editor's chapter buttons, in one row, made it the widest.
         player_side = window.editor.splitter.widget(0).minimumSizeHint().width()
         chapters_side = window.editor.splitter.widget(1).minimumSizeHint().width()
         assert chapters_side < player_side / 2
+
+    def test_on_every_page_the_window_fits_a_1280x800_screen(self, app, window):
+        """1280x800 is the smallest screen the app is made for. Every page of the main
+        area set how narrow the window could be, shown or not, and Manual Edit's made it
+        1283 pixels on all of them (Dec 2026); a long name in its title, wider still.
+        Now the page on show does, and Manual Edit hides the queue."""
+        from mediabrowser.gui import main_window
+        from tests.test_chapter_editor import FakePlayer
+
+        window.resize(1280, 800)
+        window.data["videos"]["live"]["display_name"] = " ".join(
+            ["Glass Harbor - Live at Copperfield Hall 2026 (Anniversary Edition)"] * 2)
+        narrowest = {}
+
+        def look(page):
+            _laid_out(app, window)
+            narrowest[page] = window.minimumSizeHint().width()
+            shown = window.pages.currentWidget()
+            assert shown.width() >= shown.minimumSizeHint().width(), page  # nothing cut
+
+        look("shelf")
+        window.pages.setCurrentIndex(main_window.PAGE_EMPTY)
+        look("welcome")
+        window.open_video("live")
+        look("detail")
+        window.pages.setCurrentIndex(main_window.PAGE_VIDEO)
+        look("video")
+        window.pages.setCurrentIndex(main_window.PAGE_DETAIL)
+        window.editor._player_factory = FakePlayer
+        window.edit_chapters()
+        look("Manual Edit")
+        assert window.pages.currentWidget() is window.editor
+        assert window.queue_dock.isHidden()
+        window.editor.request_close()
+        look("detail, after")
+        assert not window.queue_dock.isHidden()
+        assert max(narrowest.values()) <= 1280, narrowest
+        assert window.width() <= 1280
 
     def test_a_long_title_playing_does_not_widen_the_window(self, app, window):
         _settle(app)
@@ -228,9 +266,10 @@ def _in_every_state(app, panel, check):
 
 
 class TestTheQueueOnTheSmallestScreen:
-    """1280x800, the smallest screen the app is made for, leaves the queue its narrowest:
-    its buttons were cut down to "S…e" and "R…t" there, and the empty queue's text cut
-    off at both sides (lab, Dec 2026)."""
+    """1280x800, the smallest screen the app is made for, left the queue its narrowest
+    while Manual Edit set the window's: its buttons were cut down to "S…e" and "R…t"
+    there, and the empty queue's text cut off at both sides (lab, Dec 2026). It can
+    still be dragged that narrow."""
 
     def test_at_1280x800_every_button_reads_in_full(self, app, window):
         window.resize(1280, 800)
