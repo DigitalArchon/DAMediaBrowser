@@ -324,6 +324,29 @@ class TestTheQueueOnTheSmallestScreen:
         assert rows[280] == 2           # as many as before, at the queue's usual width
         assert rows[panel.minimumWidth()] >= rows[280]
 
+    def test_a_long_title_is_cut_in_its_middle_not_scrolled_to(self, app):
+        """The widest row set the list's width, and a narrow queue grew a scroll bar
+        sideways to reach the rest of it; now each row is the list's width, its lines
+        elided in the middle, and the whole title is in its tooltip."""
+        from PySide6.QtCore import Qt
+
+        from mediabrowser.core.playback import QueueEntry
+        from mediabrowser.gui.queue_panel import QueuePanel
+
+        long = "Ember / Tidewater (medley) - extended, with the Northbound Orchestra"
+        panel = QueuePanel()
+        panel.resize(panel.minimumWidth(), 500)
+        panel.show()
+        panel.show_queue([QueueEntry("live", 0, True, "Song 7", "Glass Harbor", 60.0),
+                          QueueEntry("live", 1, True, long, "Glass Harbor", 60.0)], 0)
+        _laid_out(app, panel)
+        rows = panel.list
+        assert rows.horizontalScrollBar().maximum() == 0
+        assert rows.visualItemRect(rows.item(1)).width() <= rows.viewport().width()
+        assert rows.textElideMode() == Qt.ElideMiddle
+        assert long in rows.item(1).toolTip()
+        panel.close()
+
 
 class TestShelf:
     def test_the_video_picked_stays_picked(self, window):

@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QSizePolicy,
+    QStyledItemDelegate,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -170,6 +171,15 @@ class SteadyButton(QToolButton):
         return self.sizeHint()
 
 
+class RowAsWideAsTheList(QStyledItemDelegate):
+    """Rows that ask for no width of their own, so that each is as wide as the
+    list is and its lines are elided to fit (the list's textElideMode), rather
+    than the widest setting the list's width and a scroll bar sideways."""
+
+    def sizeHint(self, option, index) -> QSize:
+        return QSize(0, super().sizeHint(option, index).height())
+
+
 class QueuePanel(QWidget):
     entry_activated = Signal(int)
     audio_only_toggled = Signal(bool)  # the whole queue: audio (true) or video
@@ -193,6 +203,11 @@ class QueuePanel(QWidget):
         self.list.setObjectName("queueList")
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        # A long title is cut in its middle, whole in the row's tooltip, rather
+        # than the list growing a scroll bar sideways in a narrow panel.
+        self.list.setItemDelegate(RowAsWideAsTheList(self.list))
+        self.list.setTextElideMode(Qt.ElideMiddle)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         # Dragging rows is how a queue gets reordered; the window turns the
         # resulting row move back into a queue move.
         self.list.setDragDropMode(QAbstractItemView.InternalMove)
