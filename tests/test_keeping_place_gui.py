@@ -186,6 +186,106 @@ class TestQueue:
         assert lit == [("Repeat All", True), ("Repeat One", True), ("Repeat", False)]
 
 
+def _laid_out(app, widget):
+    for _ in range(5):
+        app.processEvents()
+        widget.layout().activate()
+
+
+def _queue_buttons(panel):
+    return [panel.shuffle_button, panel.repeat_button, panel.mode_button,
+            panel.playlists_button, panel.remove_button, panel.clear_button]
+
+
+def _rows(panel):
+    """The tops of the rows Shuffle, Repeat, Audio and Playlists are on."""
+    return sorted({button.y() for button in _queue_buttons(panel)[:4]})
+
+
+def _every_button_reads_in_full(panel):
+    """Each of the queue's buttons as wide as it asks to be at least (a tool button
+    narrower than that has its label cut down: "S…e"), inside the panel, and none
+    over another."""
+    shown = [button for button in _queue_buttons(panel) if button.isVisible()]
+    assert len(shown) == 6
+    for button in shown:
+        assert button.width() >= button.sizeHint().width(), button.text()
+        assert panel.rect().contains(button.geometry()), button.text()
+    for n, button in enumerate(shown):
+        for other in shown[n + 1:]:
+            assert not button.geometry().intersects(other.geometry()), (button.text(),
+                                                                        other.text())
+
+
+def _in_every_state(app, panel, check):
+    """check(), with Repeat at each of its three and the queue as audio and as video."""
+    for audio in (True, False):
+        panel.set_audio_only(audio)
+        for _ in range(3):
+            panel.repeat_button.click()
+            _laid_out(app, panel)
+            check()
+
+
+class TestTheQueueOnTheSmallestScreen:
+    """1280x800, the smallest screen the app is made for, leaves the queue its narrowest:
+    its buttons were cut down to "S…e" and "R…t" there, and the empty queue's text cut
+    off at both sides (lab, Dec 2026)."""
+
+    def test_at_1280x800_every_button_reads_in_full(self, app, window):
+        window.resize(1280, 800)
+        panel = window.queue_panel
+        _laid_out(app, window)
+        _in_every_state(app, panel, lambda: _every_button_reads_in_full(panel))
+        window.enqueue_video("live")
+        _laid_out(app, window)
+        for row in range(3, 15):
+            panel.list.item(row).setSelected(True)
+        _laid_out(app, window)
+        assert panel.remove_button.text() == "Remove 12"
+        _every_button_reads_in_full(panel)
+
+    def test_at_1280x800_the_empty_queues_text_is_all_there(self, app, window):
+        window.resize(1280, 800)
+        _laid_out(app, window)
+        empty = window.queue_panel.empty
+        assert empty.isVisible() and empty.wordWrap()
+        assert empty.width() >= empty.minimumSizeHint().width()
+        assert empty.height() >= empty.heightForWidth(empty.width())
+
+    def test_at_its_narrowest_a_click_moves_no_button(self, app):
+        """Repeat's and Audio's labels change as they are clicked: each is as wide as its
+        widest, so a click never sends it, or the one beside it, to another row."""
+        from mediabrowser.gui.queue_panel import QueuePanel
+
+        panel = QueuePanel()
+        panel.resize(panel.minimumWidth(), 500)
+        panel.show()
+        _laid_out(app, panel)
+        where = [button.geometry() for button in _queue_buttons(panel)]
+        _in_every_state(app, panel, lambda: _every_button_reads_in_full(panel))
+        _in_every_state(app, panel, lambda: (
+            [button.geometry() for button in _queue_buttons(panel)] == where
+            or pytest.fail("a button moved")))
+        panel.close()
+
+    def test_wider_its_buttons_take_fewer_rows(self, app):
+        from mediabrowser.gui.queue_panel import QueuePanel
+
+        panel = QueuePanel()
+        panel.show()
+        rows = {}
+        for width in (panel.minimumWidth(), 280, 600):
+            panel.resize(width, 500)
+            _laid_out(app, panel)
+            _every_button_reads_in_full(panel)
+            rows[width] = len(_rows(panel))
+        panel.close()
+        assert rows[600] == 1
+        assert rows[280] == 2           # as many as before, at the queue's usual width
+        assert rows[panel.minimumWidth()] >= rows[280]
+
+
 class TestShelf:
     def test_the_video_picked_stays_picked(self, window):
         from mediabrowser.gui.grid_view import ROLE_VIDEO_ID

@@ -11,18 +11,23 @@ together. A queue can be saved as a playlist, and the Playlists menu plays
 saved ones - the window fills it (playlists_menu). The whole queue plays
 as audio or as video, and the Audio / Video button switches it - what's
 playing too, from the same moment.
+
+The panel can be as narrow as 190 pixels, which is what it gets on a
+1280x800 screen: its buttons go on as many rows as that takes (FlowLayout),
+each read in full, rather than all on one row cut down to "S…e".
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, Signal
+from PySide6.QtCore import QItemSelectionModel, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QHBoxLayout,
     QLabel,
+    QLayout,
+    QLayoutItem,
     QListWidget,
     QListWidgetItem,
     QMenu,
@@ -44,6 +49,125 @@ REPEAT_LABELS = {
     REPEAT_ALL: ("Repeat All", "Start the queue again when it ends"),
     REPEAT_ONE: ("Repeat One", "Play this chapter over and over"),
 }
+
+
+class FlowLayout(QLayout):
+    """Widgets left to right, on as many rows as the width takes, each row
+    filled: of equal widths where each fits in an equal share, else each
+    widened by the same amount. A widget is never given less than its size
+    hint unless it is wider than the whole row."""
+
+    def __init__(self, spacing: int = 6) -> None:
+        super().__init__()
+        self._items: list[QLayoutItem] = []
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setSpacing(spacing)
+
+    def addItem(self, item: QLayoutItem) -> None:
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int) -> QLayoutItem | None:
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int) -> QLayoutItem | None:
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self) -> Qt.Orientation:
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._arrange(QRect(0, 0, width, 0), place=False)
+
+    def setGeometry(self, rect: QRect) -> None:
+        super().setGeometry(rect)
+        self._arrange(rect, place=True)
+
+    def minimumSize(self) -> QSize:
+        # As narrow as its widest widget, one to a row.
+        size = QSize()
+        for item in self._items:
+            if not item.isEmpty():
+                size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        return size + QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSize()
+
+    def _rows(self, width: int) -> list[list[QLayoutItem]]:
+        """The widgets on each row, at this width."""
+        margins = self.contentsMargins()
+        room = width - margins.left() - margins.right()
+        rows: list[list[QLayoutItem]] = []
+        used = 0
+        for item in self._items:
+            if item.isEmpty():  # hidden
+                continue
+            wanted = min(item.sizeHint().width(), room)
+            if rows and used + self.spacing() + wanted <= room:
+                rows[-1].append(item)
+                used += self.spacing() + wanted
+            else:
+                rows.append([item])
+                used = wanted
+        return rows
+
+    def _arrange(self, rect: QRect, *, place: bool) -> int:
+        """Lay the rows out in rect (place) or not: the height they take."""
+        margins = self.contentsMargins()
+        x0 = rect.x() + margins.left()
+        room = rect.width() - margins.left() - margins.right()
+        y = rect.y() + margins.top()
+        rows = self._rows(rect.width())
+        for row in rows:
+            height = max(item.sizeHint().height() for item in row)
+            if place:
+                gaps = self.spacing() * (len(row) - 1)
+                wanted = [min(item.sizeHint().width(), room) for item in row]
+                share = (room - gaps) // len(row)
+                if max(wanted) <= share:
+                    widths = [share] * len(row)
+                else:
+                    extra = room - gaps - sum(wanted)
+                    widths = [w + extra // len(row) for w in wanted]
+                widths[-1] = room - gaps - sum(widths[:-1])  # what rounding left over
+                x = x0
+                for item, w in zip(row, widths, strict=True):
+                    item.setGeometry(QRect(x, y, w, height))
+                    x += w + self.spacing()
+            y += height + self.spacing()
+        if rows:
+            y -= self.spacing()
+        return y + margins.bottom() - rect.y()
+
+
+class SteadyButton(QToolButton):
+    """A tool button whose label changes as it is clicked, always as wide as
+    its widest label: a click never moves it, nor what is beside it, from
+    under the pointer."""
+
+    def __init__(self, labels) -> None:
+        super().__init__()
+        self._labels = tuple(labels)
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        metrics = self.fontMetrics()
+
+        def width(label: str) -> int:  # as QToolButton measures its own
+            return metrics.size(Qt.TextShowMnemonic, label).width()
+
+        more = max(0, max(map(width, self._labels)) - width(self.text()))
+        return QSize(hint.width() + more, hint.height())
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
 
 
 class QueuePanel(QWidget):
@@ -85,10 +209,13 @@ class QueuePanel(QWidget):
         # The window fills the Playlists menu as it opens.
         self.playlists_menu: Callable[[QMenu], None] | None = None
 
+        # Its lines wrapped too where the panel is narrower than they are, as
+        # on a small screen.
         self.empty = QLabel("Nothing queued.\n\nPlay a chapter and\nthe rest follows it here.")
         self.empty.setObjectName("placeholder")
         self.empty.setAlignment(Qt.AlignCenter)
         self.empty.setTextFormat(Qt.PlainText)
+        self.empty.setWordWrap(True)
 
         self.shuffle_button = QToolButton()
         self.shuffle_button.setText("Shuffle")
@@ -96,7 +223,7 @@ class QueuePanel(QWidget):
         self.shuffle_button.setToolTip("Play the queue in a random order")
         self.shuffle_button.toggled.connect(self.shuffle_toggled)
 
-        self.repeat_button = QToolButton()
+        self.repeat_button = SteadyButton(label for label, _tip in REPEAT_LABELS.values())
         self.repeat_button.setText("Repeat")
         # Lit, as Shuffle is, while it repeats; _cycle_repeat sets which way.
         self.repeat_button.setCheckable(True)
@@ -104,7 +231,7 @@ class QueuePanel(QWidget):
         self.repeat_button.clicked.connect(self._cycle_repeat)
 
         # Checked: the queue plays as video. Says which it plays as now.
-        self.mode_button = QToolButton()
+        self.mode_button = SteadyButton(("Audio", "Video"))
         self.mode_button.setCheckable(True)
         self.mode_button.toggled.connect(lambda video: self.audio_only_toggled.emit(not video))
 
@@ -112,21 +239,19 @@ class QueuePanel(QWidget):
         self.playlists_button.setText("Playlists")
         self.playlists_button.setToolTip("Save this queue as a playlist, or play a saved one")
         self.playlists_button.setPopupMode(QToolButton.InstantPopup)
-        # Its own row: beside Shuffle and Repeat, a narrow dock cut all three
-        # down to a letter or two.
         self.playlists_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.playlists_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         menu = QMenu(self.playlists_button)
         menu.aboutToShow.connect(lambda: self._fill_playlists(menu))
         self.playlists_button.setMenu(menu)
 
-        modes = QHBoxLayout()
-        modes.setContentsMargins(0, 0, 0, 0)
-        modes.setSpacing(6)
-        modes.addWidget(self.shuffle_button)
-        modes.addWidget(self.repeat_button)
-        modes.addWidget(self.mode_button)
-        modes.addStretch(1)
+        # Two to a row at the panel's usual width, all four on one in a wide
+        # one, and one or two to a row in the narrowest.
+        modes = FlowLayout()
+        for button in (self.shuffle_button, self.repeat_button, self.mode_button,
+                       self.playlists_button):
+            # A tool button is as wide as its label and no wider, unless told.
+            button.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+            modes.addWidget(button)
 
         self.remove_button = QPushButton("Remove")
         self.remove_button.setToolTip("Take the selected chapters out of the queue (Delete)")
@@ -134,21 +259,18 @@ class QueuePanel(QWidget):
         self.clear_button = QPushButton("Clear")
         self.clear_button.clicked.connect(self.cleared)
 
-        buttons = QHBoxLayout()
-        buttons.setContentsMargins(0, 0, 0, 0)
-        buttons.setSpacing(6)
-        buttons.addWidget(self.remove_button)
-        buttons.addWidget(self.clear_button)
-        buttons.addStretch(1)
+        # "Remove 12" and Clear may not fit side by side in the narrowest.
+        edits = FlowLayout()
+        edits.addWidget(self.remove_button)
+        edits.addWidget(self.clear_button)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
         layout.addLayout(modes)
-        layout.addWidget(self.playlists_button)
         layout.addWidget(self.empty, 1)
         layout.addWidget(self.list, 1)
-        layout.addLayout(buttons)
+        layout.addLayout(edits)
 
         self.show_queue([], None)
         self.set_audio_only(True)
