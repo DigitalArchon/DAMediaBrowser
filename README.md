@@ -1212,7 +1212,8 @@ hash-checked, and the build fails if anything inside names the folder it
 ran in. A dirty working tree builds what's in it, stamped with the last
 commit's time - release from a clean checkout. To bump PySide6, change both
 wheels' versions and hashes in `requirements.txt` (PyPI lists the sha256 of
-each file).
+each file); `pyproject.toml` keeps a source install below 6.12, whose bugs
+the AppImage stays clear of too.
 
 python-appimage's builds of Python are replaced when CPython moves on, and
 the pinned one's address then answers 404. So **every release has the Python

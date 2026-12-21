@@ -161,6 +161,16 @@ def test_the_appimage_carries_a_pyside6_from_before_6_12():
     assert _version(pins["pyside6-essentials"])[:2] == (6, 11)
 
 
+def test_a_source_install_takes_no_pyside6_from_6_12_on():
+    """For the same reason: CI and a source install take what pyproject.toml allows,
+    which was any PySide6 from 6.6 on, so 6.12 the moment it came out."""
+    import tomllib
+
+    dependencies = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
+        "dependencies"]
+    assert "PySide6-Essentials>=6.6,<6.12" in dependencies
+
+
 def test_the_private_mode_lock_keeps_the_sigstore_and_tuf_the_guard_rests_on():
     """sdk_guard reaches into sigstore 4.5's and tuf 7.0's internals, and refuses to attest
     on any other (Unguarded): a relock that moves either refuses every attestation."""
