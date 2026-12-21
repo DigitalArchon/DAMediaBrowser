@@ -32,9 +32,10 @@ socksio
 # GHSA-fm9c-5rcf-2q5p, GHSA-mm57-4v3p-rchx, GHSA-9m75-vc3g-4x39; Oct 2026). dnspython,
 # under pydantic's email-validator: 2.9.0 fixes one in its name parser
 # (GHSA-45c3-73f7-pv4m). A relock keeps what the lock already pins, so without the floors
-# it stood still on 0.6.4 and 2.8.0 (Nov 2 2026).
+# it stood still on 0.6.4 and 2.8.0 (Nov 2 2026). dnspython 2.9.2 fixes another
+# (GHSA-vvf4-9x63-8xvv, high; Dec 2026).
 pyasn1>=0.6.5
-dnspython>=2.9.0
+dnspython>=2.9.2
 # urllib3, under tinfoil's requests and sigstore's TUF update: 2.8.1 fixes proxy headers
 # sent on through a tunnel's redirect, repeated multi-member gzip, negative chunk sizes and
 # a Brotli loop (GHSA-rhw4-jf8v-p749, GHSA-8qhf-47q9-4g2j, GHSA-3964-798m-7ccq,

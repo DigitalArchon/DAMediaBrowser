@@ -99,6 +99,49 @@ def test_a_source_install_takes_no_cryptography_older_than_the_appimage_ships():
         assert tuple(int(n) for n in pinned.group(1).split(".")) >= (50, 0, 2), lock
 
 
+# --- what the locks pin ----------------------------------------------------------------
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in text.split("."))
+
+
+def _pins(lock: str) -> dict[str, str]:
+    """What a lock pins, by the package's name as pip compares them."""
+    text = (ROOT / lock).read_text(encoding="utf-8")
+    return {re.sub(r"[-_.]+", "-", name).lower(): version
+            for name, version in re.findall(r"^([A-Za-z0-9_.-]+)==(\S+) ", text, re.M)}
+
+
+# The Private Mode client's packages an advisory floors (packaging/private-mode.in): the
+# first version with the fix, and the advisory.
+PRIVATE_MODE_ADVISORIES = {
+    "pyasn1": ("0.6.5", "GHSA-2qm8-x737-gmw5"),
+    "dnspython": ("2.9.2", "GHSA-vvf4-9x63-8xvv"),
+    "urllib3": ("2.8.1", "GHSA-rhw4-jf8v-p749"),
+}
+
+
+def test_the_private_mode_lock_meets_every_floor_it_is_locked_from():
+    """uv keeps what the lock already pins, so a floor raised in private-mode.in is only
+    there once the lock is made again: a floor the lock is under means it wasn't."""
+    floors = re.findall(r"^([A-Za-z0-9_.-]+)>=([\d.]+)$",
+                        (ROOT / "packaging" / "private-mode.in").read_text(), re.M)
+    pins = _pins("packaging/private-mode.lock")
+    assert floors
+    for name, floor in floors:
+        assert _version(pins[name.lower()]) >= _version(floor), name
+
+
+def test_no_advisory_the_private_mode_client_is_floored_for_is_undone():
+    floors = dict(re.findall(r"^([A-Za-z0-9_.-]+)>=([\d.]+)$",
+                             (ROOT / "packaging" / "private-mode.in").read_text(), re.M))
+    pins = _pins("packaging/private-mode.lock")
+    for name, (fixed, advisory) in PRIVATE_MODE_ADVISORIES.items():
+        assert _version(floors[name]) >= _version(fixed), advisory
+        assert _version(pins[name]) >= _version(fixed), advisory
+
+
 def test_the_builds_smoke_test_reads_no_keyring():
     """The smoke test opens the window, which reads the keys from the keyring: on a build
     host whose keyring is locked and has no one to unlock it, that waited for ever. It runs
