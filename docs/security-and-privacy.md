@@ -39,7 +39,8 @@ What does not:
   to whom before you press it; steps that run here say "on this computer". The one thing
   that goes by itself is a cover: once a video has been matched to a MusicBrainz release,
   its sleeve is fetched in the background if cover art is allowed.
-- **No telemetry, no crash reports, no update check.** The app does not call home.
+- **No telemetry, analytics or crash reporting of its own, and no update check.** See
+  [No telemetry](#no-telemetry) for what it does about the libraries it uses.
 - **An API key goes only to its own service.** Each AI provider's to the address it was
   entered for (a Chutes key to Chutes' own three addresses), setlist.fm's to setlist.fm,
   and never to anyone else.
@@ -476,19 +477,23 @@ NEAR AI, 0G, Tinfoil's router — beside its mark: *✓ TEE, verified · run by 
 
 ## No telemetry
 
-DA Media Browser sends nothing about itself, how you use it, your computer or its errors
-to anyone: no usage statistics, no crash or error reports, no tracing or metrics, and
-nothing that libraries it uses would send on their own. The requests you do make go with
-a fixed `User-Agent: DigitalArchon`, never one naming the library, Python or their
-versions (`Python-urllib/3.12`, `python-httpx/0.28`, `python-requests/2.34`), and without
-the headers with which an SDK describes itself or your computer: Tinfoil's client's
-`Tinfoil-SDK` and `Tinfoil-SDK-Version` are taken off, and Sigstore's trust root is
-fetched with the same fixed name. MusicBrainz, its Cover Art Archive and setlist.fm are
-asked with the app's name, version and address, as their rules ask, which say nothing
-of your computer.
+DA Media Browser contains no telemetry, analytics or crash reporting of its own. It
+switches off the telemetry mechanisms of the libraries it uses, removes identifying
+headers from its requests, refuses to start when known telemetry code was loaded into it
+first, and its build checks that no known reporting package ships. Its check command
+reports what it can see in a running copy; it can't prove that nothing else on your
+computer reports.
 
-- **Nothing can turn it on.** As it starts, before anything else, the app takes out of
-  its environment every variable that could switch telemetry on (`OTEL_*`,
+- **Its requests name only the app.** The requests you do make go with a fixed
+  `User-Agent: DigitalArchon`, not one naming the library, Python or their versions
+  (`Python-urllib/3.12`, `python-httpx/0.28`, `python-requests/2.34`), and without the
+  headers with which an SDK describes itself or your computer: Tinfoil's client's
+  `Tinfoil-SDK` and `Tinfoil-SDK-Version` are taken off, and Sigstore's trust root is
+  fetched with the same fixed name. MusicBrainz, its Cover Art Archive and setlist.fm are
+  asked with the app's name, version and address, as their rules ask, which say nothing
+  of your computer.
+- **Libraries' telemetry switched off.** As it starts, before anything else, the app
+  takes out of its environment the variables it knows can switch telemetry on (`OTEL_*`,
   `FASTAPI_OTEL_*`, `SENTRY_*`, `LOGFIRE_*`, `DD_*`, `NEW_RELIC_*`,
   `ANTHROPIC_OPEN_TELEMETRY_*`, a `NODE_OPTIONS` or `PYTHONPATH` that loads a tracer, and
   `SSLKEYLOGFILE`, with which TLS libraries write down the keys that open their encrypted
@@ -500,14 +505,16 @@ of your computer.
 - **What it opens for you keeps your settings.** Your browser on a link and your file
   manager on a folder are started with your environment as it was before the app changed
   its own: an `OTEL_` setting you made for your own tools is yours.
-- **It refuses to run with telemetry code in it.** If something on your computer loads
-  telemetry code into every Python program (a `sitecustomize`, a `.pth` file,
-  `PYTHONPATH`), the app doesn't start, and says what it found.
-- **None is shipped.** No package that exists to send telemetry is in any of the app's
-  locks or in the AppImage: the build stops if one is.
-- **You can check.** `DAMediaBrowser-*.AppImage --check-telemetry` (or
-  `mediabrowser --check-telemetry` from source) says whether anything could send
-  telemetry, and what, without opening the window.
+- **It refuses to start with known telemetry code loaded into it first.** If something on
+  your computer loads such code into every Python program (a `sitecustomize`, a `.pth`
+  file, `PYTHONPATH`), the app doesn't start, and says what it found.
+- **No known reporting package ships.** None of the packages known to exist to send
+  telemetry is in any of the app's locks or in the AppImage: the build stops if one is.
+- **A check you can run.** `DAMediaBrowser-*.AppImage --check-telemetry` (or
+  `mediabrowser --check-telemetry` from source) reports what it can see in that copy of
+  the app, without opening the window: any switch left in its environment, an off switch
+  not set, known telemetry code loaded. It can't prove that nothing else on your computer
+  reports.
 
 What the app does contact without you pressing a button each time is in
 [The services it contacts](#the-services-it-contacts): the checks of a private or TEE
