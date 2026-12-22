@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mediabrowser"
-version = "1.0.0rc1"
+version = "1.0.0rc2"
 description = "Browse, name and play the chapters of video files and Blu-ray discs."
 readme = "README.md"
 license = "GPL-3.0-or-later"

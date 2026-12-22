@@ -82,7 +82,7 @@ byte for byte, whoever builds it and wherever. Each release's `.sha256`
 can be checked against your own build of its tag:
 
 ```
-bash packaging/appimage/verify-reproducible.sh v1.0.0rc1   # builds it twice, compares
+bash packaging/appimage/verify-reproducible.sh v1.0.0rc2   # builds it twice, compares
 ```
 
 That rests on every file the build downloads still being there, each checked
