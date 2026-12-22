@@ -201,6 +201,18 @@ CORE_HOOKS = {
          'FOLDER_VARIABLE = "DA_ASSISTANT_TINFOIL_V3"',
          "# its own folder. (This app's own name: DA Assistant's copy names its own.)\n"
          'FOLDER_VARIABLE = "DA_MEDIA_BROWSER_TINFOIL_V3"'),
+        # The V3 document is fetched through netguard's Session, which is urllib's
+        # (http.client's response, behind netguard's own decoding), not requests'.
+        ("    Every read requests and urllib3 make of a response goes through http.client's\n"
+         "    reader of its socket (`raw._fp.fp`, whose raw reader reads the socket with\n"
+         "    recv_into): its socket is lent to _ReadsWithin there, which sets the socket's",
+         "    Every read netguard's Session makes of a streamed answer goes through http.client's\n"
+         "    reader of its socket (`_handle.fp`, behind netguard's own decoding where the answer\n"
+         "    came compressed, whose raw reader reads the socket with recv_into): its socket is\n"
+         "    lent to _ReadsWithin there, which sets the socket's"),
+        ('    reader = getattr(getattr(getattr(getattr(response, "raw", None), "_fp", None),\n'
+         '                             "fp", None), "raw", None)',
+         '    reader = getattr(getattr(getattr(response, "_handle", None), "fp", None), "raw", None)'),
         ("        route = proxy.for_url(self.endpoint)",
          "        route = netguard.env_proxy_for(self.endpoint)"),
         # No proxy set in Settings here to refuse around (sealed.py's _around_the_proxy

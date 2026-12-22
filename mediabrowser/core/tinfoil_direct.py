@@ -201,11 +201,63 @@ def not_installed(problem):
             f"nothing falls back to the older attestation.")
 
 
+class _ReadsWithin:
+    """A response's socket, lent to its reader while reads_within lasts: before each
+    read, the socket's timeout is set to the time left before `deadline` (no longer
+    than `most`, the session's own), and a read once it has passed is refused as timed
+    out. Everything else is the socket's."""
+
+    def __init__(self, sock, deadline, most):
+        self._sock, self._deadline, self._most = sock, deadline, most
+
+    def recv_into(self, buffer, nbytes=0, flags=0):
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the deadline passed")
+        self._sock.settimeout(left if self._most is None else min(left, self._most))
+        return self._sock.recv_into(buffer, nbytes, flags)
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+
+@contextmanager
+def reads_within(response, deadline):
+    """While in it, each read of `response`'s connection waits no longer than the time
+    left before `deadline` (a time.monotonic instant): the session's own read timeout
+    is a whole step's (DOCUMENT_TIMEOUT_SECONDS), so a server that leaves a read
+    hanging, or holds the end of the stream back, would keep the fetch past it.
+    Every read netguard's Session makes of a streamed answer goes through http.client's
+    reader of its socket (`_handle.fp`, behind netguard's own decoding where the answer
+    came compressed, whose raw reader reads the socket with recv_into): its socket is
+    lent to _ReadsWithin there, which sets the socket's
+    timeout to the time left before each read, over TLS too. Both are put back as they
+    were after, for a session used again. Without them (a stand-in session), the reads
+    are the session's. The family's copy of SealedLore's reads_within, which does the
+    same through httpcore's network stream; no thread of its own."""
+    reader = getattr(getattr(getattr(response, "_handle", None), "fp", None), "raw", None)
+    sock = getattr(reader, "_sock", None)
+    if sock is None or not callable(getattr(sock, "recv_into", None)):
+        yield
+        return
+    most = sock.gettimeout()
+    reader._sock = _ReadsWithin(sock, deadline, most)
+    try:
+        yield
+    finally:
+        reader._sock = sock
+        try:
+            sock.settimeout(most)
+        except OSError:
+            pass                                # closed meanwhile: nothing to put back
+
+
 def fetch_document(url, session=None):
     """The V3 document at `url`, fetched without the key through the app's own session
     (netguard.Session(): https only, no redirect followed, gzip or deflate at most),
-    each step DOCUMENT_TIMEOUT_SECONDS, the body within tinfoil_v3.MAX_DOCUMENT_BYTES
-    and tinfoil_v3.FETCH_SECONDS."""
+    each step DOCUMENT_TIMEOUT_SECONDS, the body, its end included, within
+    tinfoil_v3.MAX_DOCUMENT_BYTES and tinfoil_v3.FETCH_SECONDS: no read waits past the
+    deadline (reads_within), whatever the server does."""
     insecure = netguard.problem(url)
     if insecure:
         raise PrivacyError(f"{insecure}; nothing was sent")
@@ -223,8 +275,9 @@ def fetch_document(url, session=None):
             if response.status_code != 200:
                 raise PrivacyError(f"Tinfoil's attestation document answered HTTP "
                                    f"{response.status_code}; nothing was sent")
-            return tinfoil_v3.read_capped(response.iter_content(64 * 1024),
-                                          deadline=deadline)
+            with reads_within(response, deadline):
+                return tinfoil_v3.read_capped(response.iter_content(64 * 1024),
+                                              deadline=deadline)
         finally:
             response.close()
     except tinfoil_v3.V3Error as e:

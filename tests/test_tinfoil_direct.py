@@ -23,13 +23,15 @@ import socket
 import ssl
 import tempfile
 import threading
+import time
 import types
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
+from mediabrowser.core import netguard, safejson, sealed, services, tinfoil_direct, tinfoil_v3
 from mediabrowser.core import private_ai as privacy  # noqa: E402
-from mediabrowser.core import safejson, sealed, services, tinfoil_direct, tinfoil_v3
 from mediabrowser.core.netguard import Headers as CaseInsensitiveDict  # noqa: E402
 from mediabrowser.core.private_ai import ModelRetired, PrivacyError  # noqa: E402
 from mediabrowser.core.tinfoil_direct import (  # noqa: E402
@@ -729,6 +731,160 @@ class TheTlsPin(unittest.TestCase):
         pin("connection.start_tls.started", {"server_hostname": "proxy.example"})
         pin("connection.start_tls.complete", {"return_value": None})
         self.assertFalse(pin.checked)
+
+
+# ---- the document's fetch keeps to its deadline, against a real server ------------------
+
+class HoldingServer:
+    """A server on this computer, plain or TLS, that answers each request on a connection
+    with `heads` in turn (one per request) and then holds the connection open, sending
+    nothing more, until released."""
+
+    def __init__(self, *heads, tls=False):
+        self.heads = list(heads)
+        self.released = threading.Event()
+        self.served = 0
+        self.context = None
+        if tls:
+            _certificate, pem, key_pem = self_signed("localhost")
+            folder = tempfile.mkdtemp(prefix="v3-fetch-")
+            self.cleanup = lambda: shutil.rmtree(folder, ignore_errors=True)
+            self.ca = os.path.join(folder, "cert.pem")
+            key_file = os.path.join(folder, "key.pem")
+            with open(self.ca, "wb") as f:
+                f.write(pem)
+            with open(key_file, "wb") as f:
+                f.write(key_pem)
+            self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self.context.load_cert_chain(self.ca, key_file)
+        else:
+            self.cleanup = lambda: None
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        host = "localhost" if tls else "127.0.0.1"         # the certificate's name
+        self.url = (f"{'https' if tls else 'http'}://{host}:{self.listener.getsockname()[1]}"
+                    f"/.well-known/tinfoil-attestation")
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        try:
+            raw, _ = self.listener.accept()
+        except OSError:
+            return
+        try:
+            conn = self.context.wrap_socket(raw, server_side=True) if self.context else raw
+            with conn:
+                data = b""
+                for head in self.heads:
+                    while b"\r\n\r\n" not in data:
+                        piece = conn.recv(65536)
+                        if not piece:
+                            return
+                        data += piece
+                    data = data.split(b"\r\n\r\n", 1)[1]
+                    conn.sendall(head)
+                    self.served += 1
+                self.released.wait(10)          # the rest held back
+        except (OSError, ssl.SSLError):
+            pass
+
+    def close(self):
+        self.released.set()
+        self.listener.close()
+        self.cleanup()
+
+
+# Sent in part, the rest held back; whole, but the end of the stream held back, as a
+# chunked reply without its last chunk and as one that ends when the connection does.
+# And this app's own: sent compressed, in part, which netguard decodes itself (_Decoded)
+# in front of http.client's reader.
+HELD_BACK = {
+    "the rest": b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" + b"{" * 10,
+    "the last chunk": b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n",
+    "the close": b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{}",
+    "the rest, compressed": (b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"
+                             b"Content-Length: 100\r\n\r\n" + b"\x1f\x8b\x08\x00" + b"\x00" * 6),
+}
+
+
+class TheDocumentsFetchKeepsToItsDeadline(unittest.TestCase):
+    """Tinfoil's V3 document is fetched within tinfoil_v3.FETCH_SECONDS, its end
+    included. The deadline was checked only as each chunk arrived: a server that sent
+    part of the document and held the rest, or held back the end of the stream, kept
+    the fetch for the session's own read timeout, a whole step's
+    (DOCUMENT_TIMEOUT_SECONDS), and took a stream whose end came late. From DA
+    Assistant's tests (7cef5ea), on this app's netguard.Session, which is urllib's."""
+
+    def setUp(self):
+        for module, name, value in ((tinfoil_v3, "FETCH_SECONDS", 0.5),
+                                    (tinfoil_direct, "DOCUMENT_TIMEOUT_SECONDS", 5)):
+            patcher = mock.patch.object(module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def serve(self, *heads, tls=False):
+        """A HoldingServer, and netguard's Session to fetch from it with: its own
+        transport (proxy rules, refused redirects), trusting the server's certificate."""
+        server = HoldingServer(*heads, tls=tls)
+        self.addCleanup(server.close)
+        handlers = [netguard._LocalDirect(), netguard._GuardedRedirects()]
+        if tls:
+            handlers.append(urllib.request.HTTPSHandler(
+                context=ssl.create_default_context(cafile=server.ca)))
+        opener = urllib.request.build_opener(*handlers)
+        patcher = mock.patch.object(netguard, "_transport",
+                                    lambda request, timeout: opener.open(request,
+                                                                         timeout=timeout))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        session = netguard.Session()
+        self.addCleanup(session.close)
+        return server, session
+
+    def test_a_server_that_holds_back_the_document_or_its_end_is_left_at_the_deadline(self):
+        for tls in (False, True):
+            for what, head in HELD_BACK.items():
+                with self.subTest(tls=tls, held=what):
+                    server, session = self.serve(head, tls=tls)
+                    started = time.monotonic()
+                    with self.assertRaisesRegex(PrivacyError, "in time.*nothing was sent"):
+                        tinfoil_direct.fetch_document(server.url, session=session)
+                    self.assertLess(time.monotonic() - started, 2.5)
+
+    def test_a_session_used_again_after_a_fetch_reads_as_it_did(self):
+        """The reads of a fetch are kept to its deadline only while it lasts: the same
+        session's next request, the deadline long gone, reads as the session does. (This
+        app's Session keeps no connection: the next request is the next server's.)"""
+        whole = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+        server, session = self.serve(whole)
+        self.assertEqual(tinfoil_direct.fetch_document(server.url, session=session), b"{}")
+        time.sleep(0.6)                         # past the fetch's deadline
+        again, _session = self.serve(whole)
+        self.assertEqual(session.get(again.url, timeout=5).content, b"{}")
+
+    def test_each_read_waits_only_the_time_left_and_the_socket_is_put_back(self):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(ours.close)
+        self.addCleanup(theirs.close)
+        ours.settimeout(30)
+        reader = ours.makefile("rb")
+        self.addCleanup(reader.close)
+        # As netguard's StreamedResponse holds it: _handle (http.client's response, or
+        # netguard's decoding in front of it).fp.
+        response = types.SimpleNamespace(_handle=types.SimpleNamespace(fp=reader))
+        theirs.sendall(b"ab")
+        started = time.monotonic()
+        with tinfoil_direct.reads_within(response, time.monotonic() + 0.3):
+            self.assertEqual(reader.read1(2), b"ab")
+            with self.assertRaises(TimeoutError):
+                reader.read1(10)                # nothing more comes
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertIs(reader.raw._sock, ours)
+        self.assertEqual(ours.gettimeout(), 30)
+
+    def test_a_session_without_a_socket_reads_as_it_does(self):
+        response = types.SimpleNamespace()
+        with tinfoil_direct.reads_within(response, time.monotonic() + 0.3):
+            pass
 
 
 if __name__ == "__main__":
