@@ -477,9 +477,10 @@ NEAR AI, 0G, Tinfoil's router — beside its mark: *✓ TEE, verified · run by 
 
 ## No telemetry
 
-DA Media Browser contains no telemetry, analytics or crash reporting of its own. It
-switches off the telemetry mechanisms of the libraries it uses, removes identifying
-headers from its requests, refuses to start when known telemetry code was loaded into it
+DA Media Browser contains no telemetry, analytics or crash reporting of its own, and has
+never sent any. Some of the libraries it uses have reporting built in, which stays off
+unless something outside the app switches it on, and the app never does. It closes the
+known ways to, removes identifying headers from its requests, refuses to start when known telemetry code was loaded into it
 first, and its build checks that no known reporting package ships. Its check command
 reports what it can see in a running copy; it can't prove that nothing else on your
 computer reports.
@@ -492,7 +493,7 @@ computer reports.
   fetched with the same fixed name. MusicBrainz, its Cover Art Archive and setlist.fm are
   asked with the app's name, version and address, as their rules ask, which say nothing
   of your computer.
-- **Libraries' telemetry switched off.** As it starts, before anything else, the app
+- **Settings that could switch it on are cleared.** As it starts, before anything else, the app
   takes out of its environment the variables it knows can switch telemetry on (`OTEL_*`,
   `FASTAPI_OTEL_*`, `SENTRY_*`, `LOGFIRE_*`, `DD_*`, `NEW_RELIC_*`,
   `ANTHROPIC_OPEN_TELEMETRY_*`, a `NODE_OPTIONS` or `PYTHONPATH` that loads a tracer, and
