@@ -53,14 +53,22 @@ jobs:
           echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
 
       # PySide6's wheels link against these, and Qt's offscreen platform needs them
-      # with no display. ffmpeg for the tests that cut and measure real audio; the
-      # ones that need mpv's or Xvfb's real programs or mkvmerge skip without them.
+      # with no display. The runner has Xvfb, so the tests of GTK's own file dialog
+      # (test_recent_files) run Qt on X11 with its GTK theme: what Qt's xcb plugin and
+      # its GTK 3 theme link against (ldd), which the runner doesn't all have; Qt said
+      # "xcb-cursor0 or libxcb-cursor0 is needed" and those five tests failed. ffmpeg
+      # for the tests that cut and measure real audio; the ones that need mpv's real
+      # program or mkvmerge skip without them.
       - name: System libraries and ffmpeg
         run: |
           for attempt in 1 2 3; do
             sudo apt-get update || true
             sudo apt-get install -y --no-install-recommends \
               libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libglib2.0-0 \
+              libx11-6 libx11-xcb1 libxcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+              libxcb-keysyms1 libxcb-randr0 libxcb-render0 libxcb-render-util0 \
+              libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 \
+              libxcb-xkb1 libxkbcommon-x11-0 libgtk-3-0t64 \
               ffmpeg && break
             [ "$attempt" = 3 ] && exit 1
             sleep 30
