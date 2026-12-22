@@ -54,11 +54,14 @@ PYTHON_URL="https://github.com/niess/python-appimage/releases/download/python3.1
 PYTHON_SHA256="929ce69b45955bfc74af81fd65a65c3ad240593c99b3574466a94ebf0f987ebf"
 # python-appimage's "python3.12" release is rolling: when CPython's next patch
 # release comes out its files are replaced, and this one's address answers 404
-# (3.12.14's went so). So the same file is attached to each of this app's
-# releases, and a build of that release's tag fetches it from there once
-# python-appimage has moved on - checked against the same sha256, so it can
-# only be the very file. The build says so at the end.
-PYTHON_FALLBACK_URL="https://github.com/DigitalArchon/DAMediaBrowser/releases/download/v$VERSION/$PYTHON_APPIMAGE"
+# (3.12.14's went so). So this project keeps the file on a release of its own,
+# and a build fetches it from there once python-appimage has moved on - checked
+# against the same sha256, so it can only be the very file. 3.12.15 is on
+# v1.0.0rc1 (and v1.0.0rc2), which no longer change. It isn't attached to every
+# release: with two AppImages in a release, AppImage managers (Shelly) can't
+# tell which is the app, and report no update. A new base goes once onto a
+# pre-release of its own, never an app release, and this address moves to it.
+PYTHON_FALLBACK_URL="https://github.com/DigitalArchon/DAMediaBrowser/releases/download/v1.0.0rc1/$PYTHON_APPIMAGE"
 # A tagged release of each, never "continuous": that moves under a build.
 # appimagetool carries its own mksquashfs, so the host's doesn't matter.
 APPIMAGETOOL="appimagetool-1.9.1-x86_64.AppImage"
@@ -628,6 +631,5 @@ echo
 echo "Built $OUTPUT ($(du -h "$OUTPUT" | cut -f1))"
 cat "$OUTPUT.sha256"
 echo
-echo "For the v$VERSION release, attach the Python base beside the AppImage:"
-echo "  $CACHE/$PYTHON_APPIMAGE"
-echo "so this tag still builds once python-appimage has moved on (PYTHON_FALLBACK_URL)."
+echo "Attach only the AppImage and its .sha256 to the v$VERSION release: the Python base"
+echo "stays where PYTHON_FALLBACK_URL names (a second AppImage hides the app from AppImage managers)."

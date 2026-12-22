@@ -1231,12 +1231,16 @@ each file); `pyproject.toml` keeps a source install below 6.12, whose bugs
 the AppImage stays clear of too.
 
 python-appimage's builds of Python are replaced when CPython moves on, and
-the pinned one's address then answers 404. So **every release has the Python
-base attached** beside the AppImage: the file the build names at its end
-(`build/appimage/cache/python3.12.…-manylinux_2_28_x86_64.AppImage`), put on
-the release's draft before it is published - a published release can't be
-added to. `build.sh` fetches it from `releases/download/v<version>/` when
-python-appimage no longer has it, checked against the same sha256.
+the pinned one's address then answers 404. So this project keeps the Python
+base on a release of its own: 3.12.15 is on v1.0.0rc1 (and v1.0.0rc2), and
+`build.sh` fetches it from there (`PYTHON_FALLBACK_URL`) when python-appimage
+no longer has it, checked against the same sha256. **A release carries only
+the app's AppImage and its `.sha256`**: with a second AppImage beside it,
+AppImage managers such as Shelly can't tell which is the app and report no
+update, as they did for 1.0.0rc1 and rc2. When the base changes, attach the
+new one once, to a pre-release of its own (never "latest"), before it is
+published - a published release can't be added to - and point
+`PYTHON_FALLBACK_URL` at it.
 
 Privacy Mode's client comes from `packaging/private-mode.lock`, every wheel
 pinned by sha256 and installed for a fixed platform (manylinux_2_28,

@@ -230,9 +230,12 @@ def _fetch_any(tmp_path, *urls):
 
 
 def test_the_python_base_has_a_second_address_on_this_projects_release():
+    """A fixed release that carries it, not each release: a second AppImage in a release
+    left AppImage managers (Shelly) unable to tell which was the app."""
     text = BUILD.read_text(encoding="utf-8")
     assert ('PYTHON_FALLBACK_URL="https://github.com/DigitalArchon/DAMediaBrowser/releases/'
-            'download/v$VERSION/$PYTHON_APPIMAGE"') in text
+            'download/v1.0.0rc1/$PYTHON_APPIMAGE"') in text
+    assert "attach the Python base" not in text
     assert ('fetch_any "$CACHE/$PYTHON_APPIMAGE" "$PYTHON_SHA256" "$PYTHON_URL" '
             '"$PYTHON_FALLBACK_URL"') in text
 
