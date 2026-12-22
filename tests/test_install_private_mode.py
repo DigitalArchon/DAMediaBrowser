@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Digital Archon
 # SPDX-License-Identifier: GPL-3.0-or-later
 """tools/install-private-mode.sh, run whole, with a stand-in for pip and for the two checks
-it makes of what it installed; everything else it runs is real. From DA Assistant's
-tests/test_build_scripts.py (77e23c4). Nothing here uses the network."""
+it makes of what it installed; everything else it runs is real. And the pip it runs,
+asked what settings it reads. From DA Assistant's tests/test_build_scripts.py (77e23c4,
+a68396f). Nothing here uses the network."""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -198,6 +200,56 @@ class TheInstallReplacesOnlyWhatItMade(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual((self.mark(self.pm), self.mark(self.v3)), ("old", "old"))
         self.assertEqual(self.beside(), ["private-mode", "tinfoil-v3"])
+
+
+class TheInstallTakesNothingFromThisMachinesPip(unittest.TestCase):
+    """pip ran with this machine's settings for Privacy Mode's client: PIP_INDEX_URL,
+    PIP_TRUSTED_HOST or a pip.conf naming another index, or plain http, applied to the
+    install. The hashes held what was installed to the lock; where it came from, and how,
+    was the machine's to say. As SealedLore's build installs, and Tinfoil's V3 verifier
+    already did."""
+
+    def installs(self):
+        """Its two pip installs: Privacy Mode's client, then Tinfoil's V3 verifier."""
+        joined = re.sub(r"\\\n\s*", " ", SCRIPT.read_text())
+        found = [line.strip() for line in joined.splitlines()
+                 if re.search(r"-m pip install\b", line) and not line.lstrip().startswith("#")]
+        self.assertEqual(len(found), 2, found)
+        return found
+
+    def test_it_runs_isolated_with_no_config_file_and_by_hash(self):
+        for command, lock in zip(self.installs(), ('-r "$LOCK"', '-r "$V3_LOCK"'), strict=True):
+            self.assertTrue(command.startswith('PIP_CONFIG_FILE=/dev/null "$PYTHON" -m pip '),
+                            command)
+            for option in ("--isolated", "--require-hashes", "--only-binary :all:",
+                           "--no-deps", lock):
+                self.assertIn(option, command)
+            for option in ("--index-url", "--extra-index-url", "--trusted-host",
+                           "--find-links"):
+                self.assertNotIn(option, command)
+
+    def test_so_pip_reads_none_of_this_machines_settings(self):
+        """What pip reads, asked of pip itself with the script's settings: nothing,
+        with an index and an insecure host in the environment and a config file named."""
+        try:
+            import pip  # noqa: F401
+        except ImportError:
+            self.skipTest("pip is not installed here")
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        config = Path(folder, "pip.conf")
+        config.write_text("[global]\nindex-url = http://index.example/simple\n")
+        environment = dict(os.environ, PIP_INDEX_URL="http://index.example/simple",
+                           PIP_TRUSTED_HOST="index.example", PIP_CONFIG_FILE=str(config),
+                           HOME=folder, XDG_CONFIG_HOME=folder)
+        seen = subprocess.run([sys.executable, "-m", "pip", "config", "list"],
+                              capture_output=True, text=True, timeout=60, env=environment)
+        self.assertIn("index.example", seen.stdout)     # as it was
+        environment["PIP_CONFIG_FILE"] = "/dev/null"
+        seen = subprocess.run([sys.executable, "-m", "pip", "--isolated", "config", "list"],
+                              capture_output=True, text=True, timeout=60, env=environment)
+        self.assertEqual(seen.returncode, 0, seen.stderr)
+        self.assertNotIn("index.example", seen.stdout)
 
 
 if __name__ == "__main__":
