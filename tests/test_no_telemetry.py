@@ -44,6 +44,8 @@ def _off(env) -> dict:
 
 
 OFF_VALUES = {name: value for name, (value, _why) in no_telemetry.OFF.items()}
+# What --check-telemetry says when it finds nothing.
+FOUND_NOTHING = "DA Media Browser found nothing that would send telemetry"
 
 
 # --- the module itself ------------------------------------------------------------------
@@ -188,7 +190,7 @@ def test_sentry_set_up_before_it_is_refused_and_sentry_merely_there_is_not(tmp_p
     if set_up:
         assert out.returncode == 1 and "sentry_sdk (set up)" in out.stderr, out.stderr
     else:
-        assert out.returncode == 0 and "sends no telemetry" in out.stdout, out.stdout + out.stderr
+        assert out.returncode == 0 and FOUND_NOTHING in out.stdout, out.stdout + out.stderr
 
 
 def test_the_check_says_nothing_is_wrong_in_a_hostile_environment_once_sealed(tmp_path):
@@ -196,7 +198,27 @@ def test_the_check_says_nothing_is_wrong_in_a_hostile_environment_once_sealed(tm
     source, finds none of them left (seal() took them out first) and every off switch
     set."""
     out = _source_run(tmp_path, "--check-telemetry", extra=HOSTILE)
-    assert out.returncode == 0 and "sends no telemetry" in out.stdout, out.stdout + out.stderr
+    assert out.returncode == 0 and FOUND_NOTHING in out.stdout, out.stdout + out.stderr
+
+
+def test_the_check_says_what_it_found_and_how_far_it_sees(tmp_path, capsys, monkeypatch):
+    """What the check prints is read by users: what it found, and that it sees only this
+    copy of the app as it runs - never a verdict that nothing is sent (the user's decision
+    on the wording, Dec 22 2026)."""
+    from mediabrowser.gui import app
+
+    assert app.check_telemetry() == 0
+    said = capsys.readouterr().out
+    assert said.splitlines() == [
+        "DA Media Browser found nothing that would send telemetry: no switch for it is set, "
+        "every off switch is, no known telemetry code is loaded.",
+        "This checks only this copy of the app as it runs."]
+    monkeypatch.setenv("SENTRY_DSN", "https://key@sentry.example/1")
+    assert app.check_telemetry() == 1
+    said = capsys.readouterr().out
+    assert said.startswith("SENTRY_DSN is set") and said.endswith(app.CHECK_SCOPE + "\n")
+    for absolute in ("sends no telemetry", "can switch any on", "can turn any on"):
+        assert absolute not in said
 
 
 # A stand-in for an OpenTelemetry SDK and exporter, importable but never to be imported:

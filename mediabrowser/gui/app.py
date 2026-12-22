@@ -178,7 +178,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mediabrowser")
     parser.add_argument("--library", default=None, help="open this library folder on start")
     parser.add_argument("--check-telemetry", action="store_true",
-                        help="say whether anything could send telemetry from the app, and end")
+                        help="report what this copy of the app finds that would send "
+                             "telemetry, and end")
     options, qt_arguments = parser.parse_known_args(arguments[1:])
     if options.check_telemetry:
         return check_telemetry()
@@ -223,18 +224,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     return _leave(app.exec())
 
 
+# How far the check sees, said with its answer whatever it found.
+CHECK_SCOPE = "This checks only this copy of the app as it runs."
+
+
 def check_telemetry() -> int:
-    """What, if anything, could send telemetry from the app (no_telemetry.problems): said
-    on the terminal, without opening the window. The app sealed its environment as it
-    was imported, so this is what it runs with. 0 when nothing could, else 1."""
+    """What this copy of the app finds that would send telemetry (no_telemetry.problems):
+    said on the terminal, without opening the window, with how far that sees. The app
+    sealed its environment as it was imported, so this is what it runs with. 0 when it
+    found nothing, else 1."""
     from mediabrowser import no_telemetry
 
     found = no_telemetry.problems()
     for problem in found:
         print(problem)
     if not found:
-        print("DA Media Browser sends no telemetry: nothing in its environment can switch "
-              "any on, every off switch is set, and no telemetry code is loaded.")
+        print("DA Media Browser found nothing that would send telemetry: no switch for it is "
+              "set, every off switch is, no known telemetry code is loaded.")
+    print(CHECK_SCOPE)
     return 1 if found else 0
 
 
