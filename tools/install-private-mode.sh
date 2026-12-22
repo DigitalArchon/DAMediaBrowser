@@ -31,24 +31,68 @@
 #   tools/install-private-mode.sh            install, or reinstall from the current locks
 #   tools/install-private-mode.sh --remove   delete them again
 #
+# Only an install of its own is ever replaced or removed: a folder at either place that
+# holds anything else is left as it is, and the script says so and stops.
+#
 # Restart the app afterwards: the directory is put on the path at startup.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOCK="$ROOT/packaging/private-mode.lock"
-DEST="${XDG_DATA_HOME:-$HOME/.local/share}/da-media-browser/private-mode"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/da-media-browser"
+DEST="$DATA/private-mode"
 V3_LOCK="$ROOT/packaging/tinfoil-v3.lock"
-V3_DEST="${XDG_DATA_HOME:-$HOME/.local/share}/da-media-browser/tinfoil-v3"
+V3_DEST="$DATA/tinfoil-v3"
 PYTHON="${PYTHON:-python3}"
 
+# Whether FOLDER is missing, empty, or an install this script makes: packages as pip
+# --target leaves them, a tinfoil among them, and every name in it one their dist-info
+# RECORDs name, or the __pycache__ and bin that imports and pip leave. A folder that
+# holds anything else is someone else's, and is never replaced or removed.
+RECOGNISE='
+import csv, os, sys
+folder = sys.argv[1]
+if os.path.islink(folder):
+    sys.exit("it is a link")
+if not os.path.isdir(folder):
+    sys.exit("it is not a folder")
+names = os.listdir(folder)
+claimed, dists = {"__pycache__", "bin"}, set()
+for name in names:
+    record = os.path.join(folder, name, "RECORD")
+    if name.endswith(".dist-info") and os.path.isfile(record):
+        claimed.add(name)
+        dists.add(name.split("-")[0].lower())
+        with open(record, newline="", encoding="utf-8") as f:
+            for row in csv.reader(f):
+                if row and row[0]:
+                    claimed.add(os.path.normpath(row[0]).split(os.sep)[0])
+if names and "tinfoil" not in dists:
+    sys.exit("it holds no install of Tinfoil'"'"'s client")
+other = sorted(set(names) - claimed)
+if other:
+    sys.exit("it holds what no install of it does: " + ", ".join(other[:5]))'
+
+refuse_unless_ours() {
+  local why
+  [ -e "$1" ] || [ -L "$1" ] || return 0
+  if ! why="$("$PYTHON" -I -c "$RECOGNISE" "$1" 2>&1)"; then
+    echo "$1 is not an install this script made (${why:-not recognised}), so it is left" >&2
+    echo "as it is and nothing was changed. Move it elsewhere, then run this again." >&2
+    exit 1
+  fi
+}
+
 if [ "${1-}" = "--remove" ]; then
-  rm -rf "$DEST" "$V3_DEST"
+  refuse_unless_ours "$DEST"
+  refuse_unless_ours "$V3_DEST"
+  rm -rf -- "$DEST" "$V3_DEST"
   echo "Removed $DEST and $V3_DEST"
   exit 0
 fi
 if [ $# -gt 0 ]; then
-  sed -n '5,34p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'
+  sed -n '5,37p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'
   exit 2
 fi
 
@@ -63,21 +107,85 @@ if [ "$version" != "3.12" ]; then
   echo "missing for it, pip will say so and nothing will be installed." >&2
 fi
 
-# Into a fresh directory beside the old one, then swapped in: a failed or interrupted
-# install leaves whatever was there before untouched.
-staging="$DEST.new"
-rm -rf "$staging"
-mkdir -p "$(dirname "$DEST")"
-trap 'rm -rf "$staging"' EXIT
+refuse_unless_ours "$DEST"
+refuse_unless_ours "$V3_DEST"
 
+# Each install goes into a folder of its own made beside the old one, then is swapped in
+# by renaming: the old install is renamed aside first, kept until the new one is in
+# place and checked, and put back if it can't be or doesn't check out. A failed or
+# interrupted install leaves whatever was there before; nothing is deleted but what
+# this run made, and the old install it replaced.
+mkdir -p "$DATA"
+staging="" v3_staging="" swapped="" aside=""
+
+# swap NEW TARGET: NEW in TARGET's place, the old install (if any) kept in $aside. (Called
+# in an if, where set -e does not apply: every step is checked here.)
+swap() {
+  aside=""
+  if [ -e "$2" ]; then
+    aside="$(mktemp -d "$DATA/.$(basename "$2").old.XXXXXX")" || { aside=""; return 1; }
+    if ! mv -T -- "$2" "$aside/install"; then
+      rmdir -- "$aside"; aside=""; return 1
+    fi
+  fi
+  swapped="$2"
+  if ! mv -T -- "$1" "$2"; then
+    undo_swap; return 1
+  fi
+}
+
+# The swap made, kept: the old install it replaced removed.
+keep_swap() {
+  if [ -n "$aside" ]; then rm -rf -- "$aside"; fi
+  swapped="" aside=""
+}
+
+# The swap made, undone: the new install taken out (it is this run's) and the old one put
+# back where it was. Where that can't be done, the old one is left where it was put aside,
+# and said.
+undo_swap() {
+  local target="$swapped" out
+  [ -n "$target" ] || return 0
+  swapped=""
+  if [ -e "$target" ]; then
+    if out="$(mktemp -d "$DATA/.$(basename "$target").failed.XXXXXX")" &&
+       mv -T -- "$target" "$out/install"; then
+      rm -rf -- "$out"
+    else
+      [ -z "${out-}" ] || rmdir -- "$out" 2>/dev/null || true
+      [ -z "$aside" ] || echo "The old install is kept in $aside/install." >&2
+      aside=""; return 1
+    fi
+  fi
+  if [ -n "$aside" ]; then
+    if mv -T -- "$aside/install" "$target"; then
+      rmdir -- "$aside"
+    else
+      echo "The old install is kept in $aside/install." >&2
+    fi
+  fi
+  aside=""
+}
+
+cleanup() {
+  undo_swap || true
+  [ -z "$staging" ] || rm -rf -- "$staging"
+  [ -z "$v3_staging" ] || rm -rf -- "$v3_staging"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+staging="$(mktemp -d "$DATA/.private-mode.new.XXXXXX")"
 echo "Installing $(grep -c '==' "$LOCK") pinned packages into $DEST"
 "$PYTHON" -m pip install --quiet --disable-pip-version-check --no-input \
   --require-hashes --only-binary :all: --no-deps --no-compile \
   --target "$staging" -r "$LOCK"
 
-rm -rf "$DEST"
-mv "$staging" "$DEST"
-trap - EXIT
+if ! swap "$staging" "$DEST"; then
+  echo "The new install could not be put in place; $DEST is as it was." >&2
+  exit 1
+fi
+staging=""
 
 # The same check the app makes (sealed.available), in a fresh interpreter. The checkout's
 # folder is handed to it as an argument, not written into its code, so a folder named
@@ -89,13 +197,15 @@ from mediabrowser.core import sealed, vendored
 ok, message = sealed.available()
 print(("ok: " if ok else "FAILED: ") + message + " from " + str(vendored.location()))
 sys.exit(0 if ok else 1)' "$ROOT"; then
+  if undo_swap; then
+    echo "The new install was taken out again; $DEST is as it was." >&2
+  fi
   exit 1
 fi
+keep_swap
 
 # Tinfoil's V3 verifier, the same way: beside the old one, checked, then swapped in.
-v3_staging="$V3_DEST.new"
-rm -rf "$v3_staging"
-trap 'rm -rf "$v3_staging"' EXIT
+v3_staging="$(mktemp -d "$DATA/.tinfoil-v3.new.XXXXXX")"
 echo "Installing Tinfoil's V3 verifier (tinfoil 0.16.1 alone) into $V3_DEST"
 PIP_CONFIG_FILE=/dev/null "$PYTHON" -m pip install --quiet --isolated \
   --disable-pip-version-check --no-input \
@@ -133,7 +243,10 @@ print("ok: tinfoil " + tinfoil_v3.TINFOIL_VERSION + " verified the recorded docu
   echo "models need it; nano-gpt's private/ models do not." >&2
   exit 1
 fi
-rm -rf "$V3_DEST"
-mv "$v3_staging" "$V3_DEST"
-trap - EXIT
+if ! swap "$v3_staging" "$V3_DEST"; then
+  echo "Tinfoil's V3 verifier could not be put in place; $V3_DEST is as it was." >&2
+  exit 1
+fi
+v3_staging=""
+keep_swap
 echo "Restart DA Media Browser to use end-to-end encrypted models."

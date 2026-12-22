@@ -584,7 +584,7 @@ class WhatItRestsOn(unittest.TestCase):
         beside; the recorded document verified with it, on the packages it installed;
         then in place of the old one, and not before."""
         script = (ROOT / "tools" / "install-private-mode.sh").read_text(encoding="utf-8")
-        start = script.index('v3_staging="$V3_DEST.new"')
+        start = script.index('v3_staging="$(mktemp -d "$DATA/.tinfoil-v3.new.XXXXXX")"')
         part = script[start:]
         install = part[part.index("pip install"):part.index('-r "$V3_LOCK"')]
         for flag in ("--isolated", "--require-hashes", "--only-binary :all:", "--no-deps",
@@ -595,6 +595,6 @@ class WhatItRestsOn(unittest.TestCase):
         self.assertIn("paths=[packages]", part)
         self.assertIn("at=dt.datetime.fromisoformat", part)
         self.assertIn("tinfoil_v3.sealing_key(facts)", part)
-        self.assertLess(verified, part.index('mv "$v3_staging" "$V3_DEST"'))
-        self.assertIn('rm -rf "$DEST" "$V3_DEST"', script)      # --remove takes both
+        self.assertLess(verified, part.index('swap "$v3_staging" "$V3_DEST"'))
+        self.assertIn('rm -rf -- "$DEST" "$V3_DEST"', script)   # --remove takes both
 
