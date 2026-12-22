@@ -39,9 +39,12 @@ The fetch is the app's own client's (https only, no redirect followed, gzip
 or deflate at most, the app's time limits and address rules): a fresh
 `new_nonce()` every time, `document_url`, `FETCH_HEADERS`, and `read_capped`
 to read the body within `MAX_DOCUMENT_BYTES` and `FETCH_SECONDS` whatever the
-client. Where the key may go then is the app's too: only to the host the
-document came from, on a connection whose TLS key is the one the document
-binds (`Facts.tls_public_key_fp`), sealed to `sealing_key`.
+client, the end of the stream included. Each read's own timeout is the
+caller's to keep to the time left (its client's): a read that fails once the
+deadline has passed is said as the deadline. Where the key may go then is
+the app's too: only to the host the document came from, on a connection
+whose TLS key is the one the document binds (`Facts.tls_public_key_fp`),
+sealed to `sealing_key`.
 
 This is DA Media Browser's copy of SealedLore's (providers/tinfoil_v3.py),
 the canonical one, line for line but this docstring; tests/test_shared_code.py
@@ -75,7 +78,8 @@ ATTESTATION_PATH = "/.well-known/tinfoil-attestation"
 NONCE_BYTES = 32
 # The document is about 88 KB (SEV-SNP, Dec 2026); the SDK takes up to 32 MiB.
 MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
-# The fetch as a whole, however slowly the body comes.
+# The fetch as a whole, however slowly the body comes or its end: no read, and
+# no wait for the end of the stream, goes past it (`read_capped`).
 FETCH_SECONDS = 60.0
 # What the fetch asks for: JSON, and gzip or deflate at most.
 FETCH_HEADERS = {"Accept": "application/json", "Accept-Encoding": "gzip, deflate"}
@@ -173,15 +177,28 @@ def read_capped(
     limit: int = MAX_DOCUMENT_BYTES,
     deadline: float | None = None,
 ) -> bytes:
-    """A body from `chunks` (decoded), refused past `limit` bytes or once
-    `deadline` (a time.monotonic instant) has passed."""
+    """A body from `chunks` (decoded), refused past `limit` bytes or unless
+    the whole of it, its end included, came before `deadline` (a
+    time.monotonic instant). Each read waits no longer than the time left
+    when the caller's client keeps its read timeout to it: what the stream
+    raises then, the deadline reached, is said as the deadline."""
+    late = V3Error("the attestation document didn't arrive in time")
     body = bytearray()
-    for chunk in chunks:
-        if deadline is not None and time.monotonic() > deadline:
-            raise V3Error("the attestation document didn't arrive in time")
-        if len(body) + len(chunk) > limit:
-            raise V3Error(f"the attestation document is larger than {limit // 1024} KB")
-        body += chunk
+    try:
+        for chunk in chunks:
+            if deadline is not None and time.monotonic() > deadline:
+                raise late
+            if len(body) + len(chunk) > limit:
+                raise V3Error(f"the attestation document is larger than {limit // 1024} KB")
+            body += chunk
+    except V3Error:
+        raise
+    except Exception as exc:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise late from exc
+        raise
+    if deadline is not None and time.monotonic() > deadline:
+        raise late
     return bytes(body)
 
 

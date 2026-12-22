@@ -369,6 +369,29 @@ class WhatItSaysIsCheckedAgain(unittest.TestCase):
         with self.assertRaisesRegex(tinfoil_v3.V3Error, "in time"):
             tinfoil_v3.read_capped([b"ab"], deadline=time.monotonic() - 1)
 
+    def test_a_document_whose_stream_ends_after_the_deadline_is_refused(self):
+        """Every chunk came in time, but the end of the stream didn't: the deadline holds
+        for the whole read, not only as each chunk arrives. From SealedLore's 24bf092."""
+        def ends_late():
+            yield b'{"format": '
+            yield b'"v3"}'
+            time.sleep(0.6)  # the server holding the end of the stream back
+
+        with self.assertRaisesRegex(tinfoil_v3.V3Error, "in time"):
+            tinfoil_v3.read_capped(ends_late(), deadline=time.monotonic() + 0.2)
+
+    def test_a_read_that_fails_at_the_deadline_is_said_as_the_deadline(self):
+        """The caller's client keeps each read to the time left: the read the server
+        leaves hanging times out at the deadline, and that is the deadline, not a
+        connection gone wrong."""
+        def hangs():
+            yield b'{"format": '
+            time.sleep(0.4)  # the read, given the time left, runs out with it
+            raise TimeoutError("timed out")
+
+        with self.assertRaisesRegex(tinfoil_v3.V3Error, "in time"):
+            tinfoil_v3.read_capped(hangs(), deadline=time.monotonic() + 0.3)
+
 
 # ---- the key to seal to ---------------------------------------------------------------
 
