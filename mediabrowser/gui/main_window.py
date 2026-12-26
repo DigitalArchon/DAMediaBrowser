@@ -632,7 +632,7 @@ class MainWindow(QMainWindow):
         # The same for what the last scan passed over.
         self.show_skipped_button = QPushButton("Show Skipped…")
         self.show_skipped_button.setToolTip(
-            "List what the last scan found and couldn't put on the shelf, and why"
+            "List what the last scan found and couldn't read, and why"
         )
         self.show_skipped_button.clicked.connect(self.show_skipped)
         self.show_skipped_button.hide()
@@ -685,7 +685,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(show_missing_action)
         show_skipped_action = QAction("Show Skipped by the Last Scan…", self)
         show_skipped_action.setToolTip(
-            "List what the last scan found and couldn't put on the shelf, and why"
+            "List what the last scan found and couldn't read, and why"
         )
         show_skipped_action.triggered.connect(self.show_skipped)
         file_menu.addAction(show_skipped_action)
@@ -1125,7 +1125,8 @@ class MainWindow(QMainWindow):
         self._look_again = False
         libraries = [
             (data["settings"].get("library_root"),
-             {video_id: str(video["path"]) for video_id, video in data["videos"].items()})
+             {video_id: library.looked_for(video)
+              for video_id, video in data["videos"].items()})
             for data in self.shown.libraries
         ]
         looked_for = {video_id for _root, videos in libraries for video_id in videos}

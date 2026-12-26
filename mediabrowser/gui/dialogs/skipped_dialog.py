@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Digital Archon
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Skipped by the Last Scan: what looks as if it should be on the shelf and
-isn't, and why - a disc image, a disc still being copied, a folder that
-couldn't be read.
+"""Skipped by the Last Scan: what the scan found and couldn't read, and why -
+a disc image, a disc still being copied, a folder that couldn't be opened -
+whether it isn't on the shelf or is there as it was known before.
 
 Without it a scan that passes something over looks like a scan that doesn't
 work. Nothing is changed here.
@@ -27,8 +27,8 @@ from PySide6.QtWidgets import (
 from mediabrowser.gui.plain import tooltip
 
 INTRO = (
-    "The last scan found these and couldn't put them on the shelf. Once what's said "
-    "under one is put right, rescan."
+    "The last scan found these and couldn't read them. Once what's said under one is "
+    "put right, rescan."
 )
 
 

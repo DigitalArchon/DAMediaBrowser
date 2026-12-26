@@ -182,12 +182,14 @@ chapters. A disc is called after its folder; one in a folder that says only
 which disc of a set it is - *Disc 1*, *CD2*, *Bonus Disc* - has the folder
 above put before it: *Glass Harbor - Live - Disc 1*.
 
-**Skipped.** What a scan finds and can't put on the shelf it says, with the
-reason: a disc image (`.iso` - extract it to a folder), a `BDMV` folder that
-isn't in capitals or is still being copied, a disc or file that couldn't be
-read, a folder that couldn't be opened, a link to another folder (links
-aren't followed). **Show Skipped…** in the status bar, or in the File menu,
-lists them all.
+**Skipped.** What a scan finds and can't read it says, with the reason: a
+disc image (`.iso` - extract it to a folder), a `BDMV` folder that isn't in
+capitals, a disc still being copied or with some of its files not there, a
+disc or file that couldn't be read, a folder that couldn't be opened, a link
+to another folder (links aren't followed). **Show Skipped…** in the status
+bar, or in the File menu, lists them all. Whatever the library knew already
+of one it keeps - names, chapters, Private and all - until it can be read
+again.
 
 **DVDs** need nothing installed: the app reads a DVD's titles and chapters
 straight from its IFO files, and mpv plays it. A title is one video, like a

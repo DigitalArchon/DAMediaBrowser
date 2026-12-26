@@ -337,18 +337,42 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
 
     def on_unlisted(folder, why):
         unlisted.append(str(folder))
-        on_skipped(folder, f"this folder couldn't be read: {why}")
+        on_skipped(folder, why)
 
-    def keep_disc(kind, path, why):
-        """A disc not read this time: said, and what was known of it kept."""
+    def keep_disc(kind, path, why) -> bool:
+        """A disc not read this time - some of its files aren't there, or nothing could
+        be made of them: said, and what was known of it kept. Whether anything was."""
         known = {video_id: old_video for video_id, old_video in stored.items()
                  if old_video["type"] == kind and old_video["path"] == str(path)}
         new_videos.update(known)
-        on_skipped(path, f"{why} (what was known of it is kept)" if known else why)
+        on_skipped(path, f"{why} {KEPT}" if known else why)
+        return bool(known)
+
+    def in_part(kind, path, titles) -> bool:
+        """Whether the disc has lost the file of a title known of it - a copy begun
+        again, a share only partly back. The titles after that one are then counted
+        differently, and each would take the names, and the Private flag, of the one
+        that was counted so before: the disc is left as it was known. Not when it is
+        scanned as if for the first time."""
+        found = {_part_of(kind, title) for title in titles}
+        lost = next((name for video in stored.values()
+                     if video["type"] == kind and video["path"] == str(path)
+                     and _part_of(kind, video) not in found
+                     and (name := _part_lost(video))), "")
+        if not lost or fresh:
+            return False
+        keep_disc(kind, path, f"its {lost} isn't there, or can't be read: if it's still being "
+                              "copied, rescan when that's done; if the disc was made again "
+                              "without it, give its folder another name")
+        return True
+
+    # The discs whose titles were read: only of one of these is a title that wasn't
+    # found one it no longer has.
+    discs_read: set[tuple[str, str]] = set()
 
     for kind, path in scanner.find_media_units(
             root_path, cancel=cancel, on_folder=on_folder, on_skipped=on_skipped,
-            on_unlisted=on_unlisted):
+            on_unlisted=on_unlisted, on_incomplete=keep_disc):
         if cancel is not None and cancel.is_set():
             raise ScanCancelled()
         beat(path)
@@ -376,11 +400,11 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
                 # Couldn't be read this time (a flaky network read, a file
                 # still being copied): keep what was known rather than
                 # forgetting it.
+                why = "it couldn't be read as a video: damaged, or still being copied"
                 if video_id in stored:
                     new_videos[video_id] = stored[video_id]
-                else:
-                    on_skipped(path, "it couldn't be read as a video: damaged, or still "
-                                     "being copied")
+                    why = f"{why} {KEPT}"
+                on_skipped(path, why)
                 continue
 
             kept = _keep_own_chapters(old_video, info["duration"])
@@ -409,7 +433,10 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
             if not titles:
                 keep_disc(kind, path, _no_titles(min_bluray_seconds))
                 continue
+            if in_part(kind, path, titles):
+                continue
 
+            discs_read.add((kind, str(path)))
             disc_name = disc_name_of(path)
             multiple = len(titles) > 1
             for title in titles:
@@ -449,7 +476,10 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
             if not titles:
                 keep_disc(kind, path, _no_titles(min_bluray_seconds))
                 continue
+            if in_part(kind, path, titles):
+                continue
 
+            discs_read.add((kind, str(path)))
             disc_name = disc_name_of(path)
             multiple = len(titles) > 1
             for title in titles:
@@ -485,15 +515,20 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
     # video is kept whatever became of it.
     def gone(video) -> bool:
         beat(video["path"])
-        return not Path(video["path"]).exists()
+        return not _there(video)
 
-    # Nor does one in a folder that couldn't be listed, which wasn't looked for.
+    # Nor does one in a folder that wasn't looked in; nor a title of a disc that
+    # wasn't read, whatever became of its files.
     def unseen(video) -> bool:
         return any(store.is_under(str(video["path"]), folder) for folder in unlisted)
 
+    def unread(video) -> bool:
+        return is_disc(video) and (video["type"], str(video["path"])) not in discs_read
+
     for video_id, old_video in stored.items():
         if video_id not in new_videos and (
-                locked(old_video) or unseen(old_video) or gone(old_video)):
+                locked(old_video) or unseen(old_video) or unread(old_video)
+                or gone(old_video)):
             new_videos[video_id] = old_video
 
     moved = {} if fresh else _moved_within(
@@ -530,6 +565,7 @@ MOVED_KEY = "_moved"
 # as [{"path", "why"}].
 SKIPPED_KEY = "_skipped"
 
+KEPT = "(what was known of it is kept)"
 BLURAY_UNREAD = "libbluray couldn't open the disc: it's damaged, or still being copied"
 NO_LIBBLURAY = "libbluray isn't installed, and a Blu-ray can't be read without it"
 
@@ -557,12 +593,66 @@ def disc_name_of(path) -> str:
     return " - ".join(parts)
 
 
-DISC_TYPES = ("bluray", "dvd")
-
-
 def is_disc(video) -> bool:
     """A title of a disc folder, Blu-ray or DVD, rather than a file."""
-    return video.get("type") in DISC_TYPES
+    return video.get("type") in utils.DISC_TYPES
+
+
+def looked_for(video) -> str:
+    """The path that says whether a video is there: a file's own, and the BDMV or
+    VIDEO_TS folder of a disc - the folder it's in may well be there without it."""
+    path = str(video["path"])
+    if video.get("type") == "bluray":
+        return os.path.join(path, scanner.BDMV)
+    if video.get("type") == "dvd" and os.path.basename(path).upper() != dvd.FOLDER:
+        return os.path.join(path, dvd.FOLDER)
+    return path
+
+
+def _among(name: str, names) -> bool:
+    """Whether what `looked_for` names is in its folder: a DVD's in any case, as it is
+    read (dvd.video_ts)."""
+    return name in names or (name == dvd.FOLDER and any(n.upper() == name for n in names))
+
+
+def _there(video) -> bool:
+    path = looked_for(video)
+    if os.path.exists(path):
+        return True
+    folder, name = os.path.split(path)
+    try:
+        return name == dvd.FOLDER and _among(name, os.listdir(folder))
+    except OSError:
+        return False
+
+
+def _part_of(kind: str, title: dict):
+    """What tells a title of a disc from its others, however they're counted: the
+    Blu-ray playlist it is, or its number in a DVD's own list."""
+    return title.get("playlist") if kind == "bluray" else title.get("title_idx")
+
+
+def _part_lost(video) -> str:
+    """The name of the file on a disc that has this title - its playlist, or its title
+    set's IFO - if that's not there, or there's nothing in it, or it can't be read; ""
+    if it can."""
+    if video["type"] == "bluray":
+        folder, number, name = Path(video["path"]) / scanner.BDMV / "PLAYLIST", \
+            video.get("playlist"), "{:05d}.mpls"
+    else:
+        folder, number, name = dvd.video_ts(video["path"]), video.get("vts"), "VTS_{:02d}_0.IFO"
+    if folder is None or not isinstance(number, int) or not os.path.isdir(folder):
+        return ""
+    name = name.format(number)
+    found = dvd.named(folder, name)
+    try:
+        if found is not None:
+            with open(found, "rb") as file:
+                if file.read(1):
+                    return ""
+    except OSError:
+        pass
+    return name
 
 
 def _unique_pairs(gone: dict, found: dict, key) -> dict:
@@ -605,7 +695,8 @@ def _moved_within(gone: dict, found: dict) -> dict:
         by_path: dict = {}
         for video_id, video in videos.items():
             if is_disc(video):
-                by_path.setdefault(video["path"], {})[video_id] = video
+                # A Blu-ray and a DVD can be in one folder.
+                by_path.setdefault((video["type"], video["path"]), {})[video_id] = video
         return by_path
 
     def disc_key(titles):
@@ -670,7 +761,7 @@ def _present(listings: dict, path: str) -> bool:
         except OSError:
             listings[folder] = None
     names = listings[folder]
-    return names is not None and name in names
+    return names is not None and _among(name, names)
 
 
 def missing_videos(data):
@@ -685,7 +776,7 @@ def missing_videos(data):
     """
     listings: dict[str, set | None] = {}
     return [video_id for video_id, video in data["videos"].items()
-            if not _present(listings, str(video["path"]))]
+            if not _present(listings, looked_for(video))]
 
 
 # A share that is there answers a look in a fraction of a second. One that
@@ -853,7 +944,8 @@ def answering(roots, timeout: float | None = None) -> list[str]:
 
 
 def presence(libraries, timeout: float | None = None) -> Presence:
-    """Look at what's there of `libraries`, [(root, {video_id: path})].
+    """Look at what's there of `libraries`, [(root, {video_id: path})], the
+    path `looked_for`.
 
     The libraries are looked at all at once, each by a lister of its own
     (`_LISTER`), its own folder first: a share that has gone then costs one
@@ -862,7 +954,15 @@ def presence(libraries, timeout: float | None = None) -> Presence:
     and the look at it is ended. A worker thread's job - even a library that
     answers is one listing per folder.
     """
-    asked = [(root, [os.path.dirname(str(path)) for path in videos.values()])
+    def folders(root, path):
+        folder, name = os.path.split(str(path))
+        yield folder
+        # And the folder a disc's own is in, which missing_by_folder lists it under.
+        if (name in (scanner.BDMV, dvd.FOLDER) and folder != root
+                and store.is_under(folder, root)):
+            yield os.path.dirname(folder)
+
+    asked = [(root, [folder for path in videos.values() for folder in folders(root, path)])
              for root, videos in libraries if root and videos]
     found = _look(asked, timeout)
     not_connected = [root for root, _folders in asked if found.get(root) is None]
@@ -877,7 +977,7 @@ def presence(libraries, timeout: float | None = None) -> Presence:
         for video_id, path in videos.items():
             folder, name = os.path.split(str(path))
             names = listings.get(folder)
-            if names is None or name not in names:
+            if names is None or not _among(name, names):
                 missing.add(video_id)
     return Presence(
         missing=frozenset(missing),

@@ -27,6 +27,7 @@ than ripped - can't be read; a rip has had that removed.
 
 from __future__ import annotations
 
+import os
 import struct
 import threading
 from dataclasses import dataclass, field
@@ -46,11 +47,11 @@ class DvdError(Exception):
 # --- where it is -------------------------------------------------------------------
 
 
-def _named(folder: Path, name: str) -> Path | None:
+def named(folder: Path, name: str) -> Path | None:
     """`name` in `folder`, whatever its case: a rip made on Windows may be
     video_ts/video_ts.ifo."""
     exact = folder / name
-    if exact.exists():
+    if os.path.exists(exact):  # no, of a folder this isn't let see into: pathlib's raises
         return exact
     try:
         for child in folder.iterdir():
@@ -65,10 +66,10 @@ def video_ts(disc_root) -> Path | None:
     """The VIDEO_TS folder of a DVD folder: the one in it, or the folder
     itself when that's what was copied."""
     root = Path(disc_root)
-    if root.name.upper() == FOLDER and _named(root, VMG_IFO):
+    if root.name.upper() == FOLDER and named(root, VMG_IFO):
         return root
-    inner = _named(root, FOLDER)
-    if inner is not None and inner.is_dir() and _named(inner, VMG_IFO):
+    inner = named(root, FOLDER)
+    if inner is not None and os.path.isdir(inner) and named(inner, VMG_IFO):
         return inner
     return None
 
@@ -313,14 +314,14 @@ def read_titles(disc_root) -> list[Title]:
     if folder is None:
         raise DvdError(f"{disc_root} isn't a DVD folder")
     try:
-        entries = parse_vmg(_read(_named(folder, VMG_IFO)))
+        entries = parse_vmg(_read(named(folder, VMG_IFO)))
     except (OSError, struct.error, IndexError) as exc:
         raise DvdError(f"VIDEO_TS.IFO couldn't be read: {exc}") from exc
     sets: dict[int, TitleSet | None] = {}
     titles = []
     for index, (vts, ttn, _chapters) in enumerate(entries):
         if vts not in sets:
-            ifo = _named(folder, f"VTS_{vts:02d}_0.IFO")
+            ifo = named(folder, f"VTS_{vts:02d}_0.IFO")
             try:
                 sets[vts] = parse_vts(_read(ifo), vts) if ifo else None
             except (OSError, struct.error, IndexError, DvdError):
@@ -370,7 +371,7 @@ def title_of(video) -> Title:
     folder = video_ts(video["path"])
     if folder is None:
         raise DvdError(f"{video['path']} isn't there, or isn't a DVD folder")
-    ifo = _named(folder, VMG_IFO)
+    ifo = named(folder, VMG_IFO)
     stat = ifo.stat()
     key = (str(folder), stat.st_size, stat.st_mtime_ns)
     with _cache_lock:
@@ -393,7 +394,7 @@ def _vobs(disc_root, vts: int) -> list[tuple[Path, int, int]]:
     folder = video_ts(disc_root)
     files, sector = [], 0
     for part in range(1, 10):
-        path = _named(folder, f"VTS_{vts:02d}_{part}.VOB") if folder else None
+        path = named(folder, f"VTS_{vts:02d}_{part}.VOB") if folder else None
         if path is None:
             break
         count = path.stat().st_size // SECTOR
@@ -465,7 +466,7 @@ def position(video, seconds: float) -> Position:
     sector, before = cell.first, into
     folder = video["path"]
     if into > 0.05:
-        title_set = parse_vts(_read(_named(video_ts(folder), f"VTS_{title.vts:02d}_0.IFO")),
+        title_set = parse_vts(_read(named(video_ts(folder), f"VTS_{title.vts:02d}_0.IFO")),
                               title.vts)
         vobus = [s for s in title_set.vobus if cell.first <= s <= cell.last]
         # The last VOBU starting at or before the moment, by halving: each

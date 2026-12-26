@@ -50,18 +50,21 @@ _TITLE_SUFFIX_RE = re.compile(r"\s+-\s+Title\s+\d+$")
 # The words a folder is called by when its name says only which disc of a set
 # it is, or what kind: "Disc 1", "CD2", "Blu-ray", "Bonus Disc", "Disc 2 of 3".
 _DISC_WORDS = frozenset((
-    "disc", "disk", "cd", "dvd", "bd", "bdrom", "blu", "ray", "bluray", "uhd", "4k",
+    "disc", "disk", "cd", "dvd", "bd", "bdrom", "bluray", "uhd", "4k",
     "vol", "volume", "bonus", "extra", "extras", "main", "of",
 ))
 _WORD_RE = re.compile(r"[^\W_]+")
 _NUMBERED_WORD_RE = re.compile(r"([^\W\d_]*)\d{1,2}")
-# That at the end of a disc's name (library.disc_name_of): " - Disc 1".
-_DISC_NUMBER_RE = re.compile(r"\s+-\s+([^-]+(?:-[^-\s]+)*)$")
+# One word however it's written; "Ray" alone is a title.
+_BLU_RAY_RE = re.compile(r"blu[\s._-]*ray")
+DISC_TYPES = ("bluray", "dvd")
 
 
 def only_a_disc_number(name: str) -> bool:
     """Whether a folder's name says which disc of a set it is and not what of."""
-    words = _WORD_RE.findall(name.casefold())
+    if re.fullmatch(r"\s*[1-9]\d\s*", name):
+        return False  # "21": sets that long are rare, and titles like that aren't
+    words = _WORD_RE.findall(_BLU_RAY_RE.sub("bluray", name.casefold()))
     for word in words:
         numbered = _NUMBERED_WORD_RE.fullmatch(word)
         if word not in _DISC_WORDS and not (
@@ -70,10 +73,20 @@ def only_a_disc_number(name: str) -> bool:
     return bool(words)
 
 
-def without_disc_number(name: str) -> str:
-    """A video's name less the " - Disc 1" its folder put at the end."""
-    while (match := _DISC_NUMBER_RE.search(name)) and only_a_disc_number(match[1]):
-        name = name[:match.start()]
+def _show_name(video) -> str:
+    """A video's name less what a scan puts after a disc's: " - Title 8", and the
+    " - Disc 1" of a folder that says only that (library.disc_name_of). Nothing a file,
+    or a disc's own folder, is called is taken for one: "Glass Harbor - Ray" is all
+    title."""
+    name = _TITLE_SUFFIX_RE.sub("", video.get("display_name") or "")
+    if video.get("type") not in DISC_TYPES:
+        return name
+    folder = PurePath(video["path"])
+    if folder.name.upper() == "VIDEO_TS":
+        folder = folder.parent
+    while only_a_disc_number(folder.name) and name.endswith(f" - {folder.name}"):
+        name = name[:-len(f" - {folder.name}")]
+        folder = folder.parent
     return name
 
 
@@ -105,7 +118,7 @@ def suggest_search_query(video, library_root=None, max_folders: int = 2) -> str:
     `max_folders` of those (below the library root) are put in front. A
     folder whose name is already in the text adds nothing and is skipped.
     """
-    name = without_disc_number(_TITLE_SUFFIX_RE.sub("", video["display_name"]))
+    name = _show_name(video)
     bare = _RECORDED_AT_RE.sub("", _LEADING_NUMBER_RE.sub("", name))
     name = guess_search_query(bare) or guess_search_query(name)
 
@@ -130,7 +143,7 @@ def guess_artist(video, library_root=None) -> str:
     """Who a video is probably by, for a person to check: what its name
     has before " - " ("Glass Harbor - Live at Copperfield Hall"), else the
     first folder below the library's own (Concerts/Glass Harbor/...)."""
-    name = _TITLE_SUFFIX_RE.sub("", video.get("display_name") or "")
+    name = _show_name(video)
     name = _RECORDED_AT_RE.sub("", _LEADING_NUMBER_RE.sub("", name))
     head, dash, _rest = name.partition(" - ")
     head = guess_search_query(head)

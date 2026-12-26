@@ -10,8 +10,11 @@ import pytest
 from mediabrowser.core import (
     bluray,
     config,
+    dvd,
     ffprobe_chapters,
+    frames,
     library,
+    protection,
     scanner,
     store,
     utils,
@@ -142,6 +145,23 @@ class TestWhatIsSkippedIsSaid:
         monkeypatch.setattr(ffprobe_chapters, "read_regular_file_info", fails)
         assert "still being copied" in why(library.rescan(root))["Copying.mkv"]
 
+    def test_a_video_known_already_that_cant_be_read_now(self, root, monkeypatch):
+        clip = video(root / "Openair.mkv")
+        before = library.rescan(root)["videos"]
+        clip.write_bytes(b"y" * 50)
+
+        def fails(path, **kw):
+            raise RuntimeError("moov atom not found")
+
+        monkeypatch.setattr(ffprobe_chapters, "read_regular_file_info", fails)
+        data = library.rescan(root)
+        assert data["videos"] == before
+        assert "what was known of it is kept" in why(data)["Openair.mkv"]
+
+    def test_a_dvd_still_being_copied(self, root):
+        video(root / "Glass Harbor" / "VIDEO_TS" / "VTS_01_1.VOB")
+        assert "no VIDEO_TS.IFO" in why(library.rescan(root))["Glass Harbor"]
+
     def test_it_isnt_stored_with_the_library(self, root):
         video(root / "Glass Harbor.iso")
         library.rescan(root)
@@ -172,6 +192,210 @@ class TestWhatCouldntBeReadIsKept:
         data = library.rescan(root)
         assert list(data["videos"]) == [store.make_video_id("file", clip)]
         assert "Permission denied" in why(data)["Festivals"]
+
+
+def dvd_disc(folder):
+    video(folder / "VIDEO_TS" / "VIDEO_TS.IFO")
+    video(folder / "VIDEO_TS" / "VTS_01_0.IFO")
+    video(folder / "VIDEO_TS" / "VTS_01_1.VOB")
+    return folder
+
+
+@pytest.fixture
+def dvds(monkeypatch):
+    """A DVD that reads as one title of 600 seconds, where its IFO can be read."""
+    def probe(path, minimum):
+        (path / "VIDEO_TS" / "VIDEO_TS.IFO").read_bytes()
+        return [{"title_idx": 0, "vts": 1, "duration": 600.0,
+                 "chapters": [{"title": None, "start": 0.0, "end": 600.0}]}]
+
+    monkeypatch.setattr(dvd, "probe_dvd_disc", probe)
+
+
+class TestADiscThatIsntWhole:
+    """A disc known already, some of whose files aren't there this time - a share only
+    partly back, a copy begun again - costs nothing that was known of it."""
+
+    @pytest.fixture(params=["bluray", "dvd"])
+    def known(self, request, root, dvds):
+        """(its folder, its index, its entry) for a disc given a name, a chapter's title
+        and its own Private flag."""
+        if request.param == "bluray":
+            folder = disc(root / "Glass Harbor")
+            index = folder / "BDMV" / "index.bdmv"
+        else:
+            folder = dvd_disc(root / "Glass Harbor")
+            index = folder / "VIDEO_TS" / "VIDEO_TS.IFO"
+        data = library.rescan(root)
+        ((video_id, entry),) = data["videos"].items()
+        library.set_custom_name(entry, "The Long Night")
+        entry["chapters"][0].update(title="Lanterns", source="manual")
+        entry[protection.PRIVATE] = True
+        store.save_library(data)
+        return folder, index, {video_id: entry}
+
+    def test_it_is_kept_as_it_was_and_said(self, root, known):
+        _folder, index, before = known
+        held = index.read_bytes()
+        index.unlink()
+        data = library.rescan(root)
+        assert data["videos"] == before, "and its pieces aren't videos of their own"
+        said = why(data)["Glass Harbor"]
+        assert index.name in said and "what was known of it is kept" in said
+        index.write_bytes(held)
+        data = library.rescan(root)
+        ((video_id, entry),) = data["videos"].items()
+        assert video_id in before and entry["display_name"] == "The Long Night"
+        assert entry["chapters"][0]["title"] == "Lanterns" and entry[protection.PRIVATE]
+        assert data[library.SKIPPED_KEY] == []
+
+    def test_all_of_it_gone_from_its_folder_it_is_missing_not_forgotten(self, root, known):
+        folder, index, before = known
+        video(folder / "notes.txt")
+        index.parent.rename(root / "away")
+        (root / "away").rename(root.parent / "away")
+        data = library.rescan(root)
+        assert data["videos"] == before
+        assert library.missing_videos(data) == list(before), "so it can be removed"
+        seen = library.presence([(str(root), {
+            key: library.looked_for(entry) for key, entry in before.items()})])
+        assert seen.missing == set(before)
+        ((group),) = library.missing_by_folder(data, list(before), seen)
+        assert group["folder"] == str(root) and group["exists"]
+
+        (root.parent / "away").rename(index.parent)
+        data = library.rescan(root)
+        assert library.missing_videos(data) == []
+        seen = library.presence([(str(root), {
+            key: library.looked_for(entry) for key, entry in before.items()})])
+        assert seen.missing == frozenset()
+
+    def test_its_folder_gone_as_well_that_is_said(self, root, dvds):
+        disc(root / "Shows" / "Glass Harbor")
+        video(root / "Openair.mkv")
+        data = library.rescan(root)
+        (root / "Shows").rename(root.parent / "away")
+        seen = library.presence([(str(root), {
+            key: library.looked_for(entry) for key, entry in data["videos"].items()})])
+        ((group),) = library.missing_by_folder(data, list(seen.missing), seen)
+        assert group["folder"] == str(root / "Shows") and not group["exists"]
+
+    def test_moved_into_a_folder_of_its_own_its_names_go_with_it(self, root, known):
+        folder, index, before = known
+        (folder / "Disc 1").mkdir()
+        index.parent.rename(folder / "Disc 1" / index.parent.name)
+        ((entry),) = library.rescan(root)["videos"].values()
+        assert entry["path"] == str(folder / "Disc 1")
+        assert entry["display_name"] == "The Long Night"
+        assert entry["chapters"][0]["title"] == "Lanterns" and entry[protection.PRIVATE]
+
+    @pytest.mark.parametrize("trouble", ["gone", "empty"])
+    def test_one_titles_file_gone_no_other_takes_its_names(self, root, monkeypatch, trouble):
+        """libbluray counts the titles it finds: without the second's playlist the third
+        is second, and took its name and its Private flag - and had lost its own when the
+        file was back."""
+        folder = disc(root / "Glass Harbor")
+        playlists = folder / "BDMV" / "PLAYLIST"
+        for n in (1, 2, 3):
+            (playlists / f"0000{n}.mpls").write_bytes(b"MPLS")
+
+        def probe(path, minimum):
+            there = [n for n in (1, 2, 3) if (playlists / f"0000{n}.mpls").exists()
+                     and (playlists / f"0000{n}.mpls").stat().st_size]
+            return [{"title_idx": i, "playlist": n, "duration": 600.0 * n,
+                     "chapters": [{"title": None, "start": 0.0, "end": 600.0 * n}]}
+                    for i, n in enumerate(there)]
+
+        monkeypatch.setattr(bluray, "probe_bluray_disc", probe)
+        data = library.rescan(root)
+        for entry in data["videos"].values():
+            library.set_custom_name(entry, f"Night {entry['playlist']}")
+            entry[protection.PRIVATE] = entry["playlist"] == 2
+        store.save_library(data)
+        before = data["videos"]
+
+        lost = playlists / "00002.mpls"
+        if trouble == "gone":
+            lost.unlink()
+        else:
+            lost.write_bytes(b"")
+        data = library.rescan(root)
+        assert data["videos"] == before and "00002.mpls" in why(data)["Glass Harbor"]
+        afresh = library.rescan(root, fresh=True)["videos"].values()
+        assert sorted(v["playlist"] for v in afresh) == [1, 3]
+
+    def test_nor_a_dvds(self, root, dvds, monkeypatch):
+        folder = dvd_disc(root / "Glass Harbor")
+        before = library.rescan(root)["videos"]
+        (folder / "VIDEO_TS" / "VTS_01_0.IFO").unlink()
+        monkeypatch.setattr(dvd, "probe_dvd_disc", lambda path, minimum: [
+            {"title_idx": 3, "vts": 2, "duration": 700.0,
+             "chapters": [{"title": None, "start": 0.0, "end": 700.0}]}])
+        data = library.rescan(root)
+        assert data["videos"] == before
+        assert "VTS_01_0.IFO" in why(data)["Glass Harbor"]
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+    @pytest.mark.parametrize("mode", [0o000, 0o400], ids=["closed", "listed only"])
+    def test_a_disc_this_isnt_let_read_ends_nobody_elses_scan(self, root, known, mode):
+        _folder, index, before = known
+        video(root / "Openair.mkv")
+        disc(root / "Another" / "Disc 1")
+        index.parent.chmod(mode)
+        (root / "Another" / "Disc 1" / "BDMV").chmod(mode)
+        try:
+            data = library.rescan(root)
+        finally:
+            index.parent.chmod(0o755)
+            (root / "Another" / "Disc 1" / "BDMV").chmod(0o755)
+        assert before.items() <= data["videos"].items() and len(data["videos"]) == 2
+        said = why(data)
+        assert "couldn't be read" in said["Glass Harbor"]
+        assert "couldn't be read" in said["Disc 1"]
+
+    def test_put_behind_a_link_it_is_kept(self, root, known, tmp_path):
+        folder, _index, before = known
+        folder.rename(tmp_path / "Elsewhere")
+        folder.symlink_to(tmp_path / "Elsewhere")
+        assert library.rescan(root)["videos"] == before
+
+    def test_a_title_no_longer_on_a_disc_that_was_read_goes(self, root, known, monkeypatch):
+        folder, _index, before = known
+        other = [{"title_idx": 5, "playlist": 6, "vts": 1, "duration": 900.0,
+                  "chapters": [{"title": None, "start": 0.0, "end": 900.0}]}]
+        monkeypatch.setattr(bluray, "probe_bluray_disc", lambda path, minimum: other)
+        monkeypatch.setattr(dvd, "probe_dvd_disc", lambda path, minimum: other)
+        ((entry),) = library.rescan(root)["videos"].values()
+        assert entry["title_idx"] == 5
+
+
+class TestABlurayAndADvdInOneFolder:
+    def test_both_are_on_the_shelf(self, root, dvds):
+        dvd_disc(disc(root / "Glass Harbor"))
+        data = library.rescan(root)
+        assert sorted(v["type"] for v in data["videos"].values()) == ["bluray", "dvd"]
+        assert data[library.SKIPPED_KEY] == []
+
+    def test_each_keeps_its_own_names_when_they_move(self, root, dvds):
+        folder = dvd_disc(disc(root / "Glass Harbor"))
+        data = library.rescan(root)
+        for entry in data["videos"].values():
+            library.set_custom_name(entry, f"The {entry['type']}")
+        store.save_library(data)
+        folder.rename(root / "Copper Coast")
+        videos = library.rescan(root)["videos"].values()
+        assert {v["type"]: v["display_name"] for v in videos} == {
+            "bluray": "The bluray", "dvd": "The dvd"}
+        assert all(v["path"].endswith("Copper Coast") for v in videos)
+
+    def test_nor_are_their_frames_taken_for_each_others(self):
+        both = [{"type": "bluray", "path": "/m/Glass Harbor", "playlist": 1, "title_idx": 0},
+                {"type": "dvd", "path": "/m/Glass Harbor", "title_idx": 1}]
+        assert len({frames._key(each, 3.0, 512) for each in both}) == 2
+
+    def test_a_dvd_folder_with_nothing_in_it_isnt_worth_a_word(self, root):
+        (disc(root / "Glass Harbor") / "VIDEO_TS").mkdir()
+        assert library.rescan(root)[library.SKIPPED_KEY] == []
 
 
 class TestADiscOfASet:
@@ -215,7 +439,31 @@ class TestADiscOfASet:
     def test_only_a_folder_that_says_nothing_else(self, path, name):
         assert library.disc_name_of(path) == name
 
+    @pytest.mark.parametrize("path, name", [
+        ("/m/Shows/Ray", "Ray"), ("/m/Shows/21", "21"),
+        ("/m/Glass Harbor/Blu Ray", "Glass Harbor - Blu Ray"), ("/m/Glass Harbor/2",
+                                                                "Glass Harbor - 2"),
+        ("/m/Glass Harbor/02", "Glass Harbor - 02"),
+    ])
+    def test_a_title_that_is_short_or_a_number_is_still_a_title(self, path, name):
+        assert library.disc_name_of(path) == name
+
     def test_a_search_for_its_release_leaves_the_disc_number_out(self):
         found = {"display_name": "Glass Harbor - Live in Copperfield - Disc 1 - Title 3",
-                 "path": "/m/Glass Harbor - Live in Copperfield/Disc 1"}
+                 "type": "bluray", "path": "/m/Glass Harbor - Live in Copperfield/Disc 1"}
         assert utils.suggest_search_query(found, "/m") == "Glass Harbor Live in Copperfield"
+
+    @pytest.mark.parametrize("kind, path, name", [
+        ("file", "/m/Glass Harbor - Ray.mkv", "Glass Harbor - Ray"),
+        ("file", "/m/Glass Harbor - Disc 1.mkv", "Glass Harbor - Disc 1"),
+        ("bluray", "/m/Glass Harbor - Extra", "Glass Harbor - Extra"),
+        ("dvd", "/m/Glass Harbor - Volume 2", "Glass Harbor - Volume 2"),
+    ])
+    def test_but_nothing_a_scan_didnt_put_there(self, kind, path, name):
+        found = {"display_name": name, "type": kind, "path": path}
+        assert utils.suggest_search_query(found, "/m") == name.replace(" - ", " ")
+
+    def test_nor_is_the_show_taken_for_its_artist(self):
+        found = {"display_name": "Live in Copperfield - Disc 1", "type": "bluray",
+                 "path": "/m/Glass Harbor/Live in Copperfield/Disc 1"}
+        assert utils.guess_artist(found, "/m") == "Glass Harbor"
