@@ -57,6 +57,9 @@ FRAME_OFFSETS = (3.0, 12.0, 25.0, 45.0)
 MAX_EXTRA_CANDIDATES = 30
 # A candidate this close to a proposed start is the same boundary.
 SAME_BOUNDARY_SECONDS = 5.0
+# For a model that takes only so many pictures: the most frames put on one, which
+# at 512 pixels each is as large as a model still looks at in full.
+FRAMES_ON_A_SHEET = 9
 # How far a start the model gives may be from a known moment (a proposed
 # start or a candidate) and still be taken as that moment.
 SNAP_SECONDS = 2.0
@@ -342,9 +345,36 @@ def _instructions(situation: Situation) -> str:
     return "\n".join(rules) + f"\n\nReply with exactly this shape:\n{example}"
 
 
-def build_messages(situation: Situation, grabbed: dict[float, bytes]) -> list[dict]:
+def _sheets(plan, grabbed, limit: int, cancel=None) -> list[dict]:
+    """The planned frames on no more than `limit` pictures, several to each, as the
+    parts of a message."""
+    each = -(-len(plan) // limit)
+    if each > FRAMES_ON_A_SHEET:
+        raise ai.AIError(
+            f"the model takes only {limit} picture{'s' if limit != 1 else ''} in a request, "
+            f"too few for {len(plan)} frames: send fewer frames per chapter, or choose "
+            "another model, in Settings → AI")
+    columns = 1 if each == 1 else 2 if each <= 6 else 3
+    groups = [plan[i:i + each] for i in range(0, len(plan), each)]
+    parts = [ai.text_part(
+        f"{len(plan)} frames from the video follow, on {len(groups)} pictures: each is a "
+        "grid of frames, to be read left to right and then down.")]
+    for n, group in enumerate(groups, start=1):
+        _unless_stopped(cancel)
+        picture = frames.sheet([grabbed[t] for t, _ in group], columns)
+        if picture is None:
+            raise ai.AIError("the frames couldn't be put together for a model that takes "
+                             f"only {limit} pictures in a request")
+        parts.append(ai.text_part(f"Picture {n} has the frames at " + "; ".join(
+            f"{_time(t)} ({label})" for t, label in group) + ":"))
+        parts.append(ai.image_part(picture))
+    return parts
+
+
+def build_messages(situation: Situation, grabbed: dict[float, bytes],
+                   limit: int | None = None, cancel=None) -> list[dict]:
     """The chat messages for this situation, with whichever planned frames
-    were grabbed."""
+    were grabbed - on no more than `limit` pictures, if the model has one."""
     sections = [
         _describe_video(situation),
         _describe_chapters(situation),
@@ -353,7 +383,9 @@ def build_messages(situation: Situation, grabbed: dict[float, bytes]) -> list[di
     ]
     parts = [ai.text_part("\n\n".join(s for s in sections if s))]
     plan = [(t, label) for t, label in frame_plan(situation) if t in grabbed]
-    if plan:
+    if limit is not None and len(plan) > limit:
+        parts += _sheets(plan, grabbed, limit, cancel)
+    elif plan:
         parts.append(ai.text_part(f"{len(plan)} frames from the video follow."))
         for t, label in plan:
             parts.append(ai.text_part(f"Frame at {_time(t)} ({label}):"))
@@ -598,10 +630,23 @@ def run(situation: Situation, settings: dict, progress_cb=None, cancel=None,
     _unless_stopped(cancel)
     if progress_cb:
         progress_cb(FRAMES_PROGRESS)
-    messages = build_messages(situation, grabbed)
+
+    def ask(settings, online):
+        limit = ai.picture_limit(settings)
+        while True:
+            messages = build_messages(situation, grabbed, limit, cancel)
+            try:
+                return _ask(chat, messages, settings, cancel, online=online)
+            except ai.TooManyPictures as exc:
+                # Known now, so the frames go again on that many pictures.
+                _unless_stopped(cancel)
+                if limit is not None and exc.limit >= limit:
+                    raise
+                limit = exc.limit
+
     fallback = ""
     try:
-        text = _ask(chat, messages, settings, cancel, online=situation.online)
+        text = ask(settings, situation.online)
     except ai.SearchUnavailable:
         # Not asked again once Stop is pressed: the answer came after it.
         _unless_stopped(cancel)
@@ -609,7 +654,7 @@ def run(situation: Situation, settings: dict, progress_cb=None, cancel=None,
         # search still happens, with it.
         wanted = ai.SEARCH_PROVIDERS.get(settings.get(ai.SETTING_SEARCH), "that search")
         settings = ai.with_search(settings, "linkup")
-        text = _ask(chat, messages, settings, cancel, online=True)
+        text = ask(settings, True)
         fallback = (
             f"{wanted} isn't allowed on this Nano-GPT account (Zero Data Retention is "
             "on), so LinkUp searched instead."

@@ -484,6 +484,12 @@ Perplexity find the right page most reliably; LinkUp is Nano-GPT's own
 and the only one allowed on an account with Zero Data Retention switched
 on, so the app falls back to it, and says so, when the other is refused.
 
+Some models take only so many pictures in a request. When one says so, a long
+disc menu is read in several requests, and Detect Chapters' frames go several
+to a picture; the app remembers it until it is closed. A model that refuses
+one of the settings a request is sent with is asked once more without them,
+and if Nano-GPT no longer lists the model, the error says that.
+
 **List Models** in Settings → AI shows only models that can look at
 pictures, which everything here needs, with `anthropic/claude-sonnet-5`
 (the default, and the one this app was tested with) and

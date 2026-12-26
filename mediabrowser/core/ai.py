@@ -42,6 +42,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -230,7 +231,8 @@ TIMEOUT_SECONDS = 240
 
 
 class AIError(Exception):
-    pass
+    # The HTTP status it was refused with, where it was.
+    status: int | None = None
 
 
 class NotConfigured(AIError):
@@ -239,6 +241,15 @@ class NotConfigured(AIError):
 
 class Refused(AIError):
     """Nothing was sent: the address, the key or a check said no."""
+
+
+class TooManyPictures(AIError):
+    """The model takes no more than `limit` pictures in a request, and this one had
+    more. Nothing was read, and nothing is charged for it."""
+
+    def __init__(self, message: str, limit: int) -> None:
+        super().__init__(message)
+        self.limit = limit
 
 
 class SearchUnavailable(AIError):
@@ -1126,7 +1137,9 @@ def _failed(exc: Exception, url: str) -> AIError:
     if isinstance(exc, netguard.Redirected):
         return AIError(netguard.redirected(exc.source, exc.target, exc.code))
     if isinstance(exc, urllib.error.HTTPError):
-        return AIError(_http_error_message(exc))
+        failure = AIError(_http_error_message(exc))
+        failure.status = exc.code
+        return failure
     if isinstance(exc, netguard.REFUSALS):
         return Refused(str(exc.reason))
     return AIError(netguard.reason(exc, url))
@@ -1312,9 +1325,118 @@ def _tightened(settings: dict) -> str:
     return ""
 
 
-def chat(messages, settings: dict, *, json_reply: bool = True, online: bool = False,
-         max_tokens: int = MAX_REPLY_TOKENS, temperature: float = 0.0,
-         reasoning: str = REASONING_EFFORT, cancel=None) -> str:
+# --- what a model won't take --------------------------------------------------
+
+# How many pictures a request may carry, where a model turned out to have a limit:
+# {(address, model): limit}, for as long as the app runs. No list of models says it
+# (Nano-GPT's has no field for it, Dec 2026): it is learned from the refusal.
+_picture_limits: dict = {}
+_LIMIT_RE = re.compile(
+    r"(?:max(?:imum)?|at most|up to|limit(?:ed)?|no more than|only|>)\D{0,24}?(\d+)"
+    # A size, not a count: "maximum image size is 5 MB".
+    r"(?![\d.]|\s*(?:[kmg]i?b\b|bytes|px\b|pixels|megapixels|x\s*\d))", re.IGNORECASE)
+
+# What a request asks for that it can do without: not every model takes them, and one
+# that doesn't refuses the whole request. Nano-GPT's own list has no temperature or
+# reasoning_effort for anthropic/claude-sonnet-5, say (Dec 2026).
+EXTRAS = ("temperature", "reasoning_effort", "response_format")
+_EXTRAS_WORDS = re.compile(
+    r"parameter|unsupported|not support|temperature|reasoning|response_format|json_object",
+    re.IGNORECASE)
+_no_extras: set = set()         # {(address, model)}: those that refused them
+# How long Nano-GPT's list of models is waited for, to say why one failed.
+WHY_SECONDS = 10
+
+
+def _model_key(settings: dict) -> tuple[str, str]:
+    return settings[SETTING_BASE_URL], active_model(settings)
+
+
+def picture_limit(settings: dict) -> int | None:
+    """The most pictures a request to the model may carry, where it has said so."""
+    return _picture_limits.get(_model_key(settings))
+
+
+def picture_limit_said(message: str, sent: int) -> int | None:
+    """The limit in a refusal of `sent` pictures as too many ("A maximum of 10 image
+    inputs is allowed per request"), or None when that isn't what it says."""
+    if not re.search(r"image|picture|photo", message, re.IGNORECASE):
+        return None
+    limits = [int(n) for n in _LIMIT_RE.findall(message)]
+    return next((n for n in limits if 0 < n < sent), None)
+
+
+def _model_trouble(settings: dict) -> str:
+    """What Nano-GPT's public list of models says is wrong with the model - it isn't
+    there, or is paused - or "". Asked without the key, only once a request has failed
+    in a way that may be that."""
+    base, model = _model_key(settings)
+    if provider_of(base) != NANOGPT:
+        return ""
+    when, listed = _listings.get((NANOGPT, base), (None, None))
+    if when is None or time.monotonic() - when >= LISTING_SECONDS:
+        url = f"{base}/models?detailed=true"
+        entry = outbound.begin(_service(url), url, "a request for its public list of models",
+                               outbound.CLEAR, "Sends nothing about the videos, and no key")
+        try:
+            reply = _request(url, None, timeout=WHY_SECONDS)
+        except AIError as exc:
+            outbound.finish(entry, outbound.FAILED, str(exc))
+            return ""
+        outbound.finish(entry)
+        found = reply.get("data") if isinstance(reply, dict) else None
+        listed = {}
+        for each in found if isinstance(found, list) else []:
+            if isinstance(each, dict) and isinstance(each.get("id"), str):
+                aliases = each.get("aliases")
+                for name in (each["id"], *(aliases if isinstance(aliases, list) else ())):
+                    listed.setdefault(str(name), each)
+        _listings[(NANOGPT, base)] = (time.monotonic(), listed)
+    if not listed:
+        return ""
+    # "model:thinking" is its own entry for some, and a way to ask for others.
+    entry = listed.get(model) or listed.get(model.split(":")[0])
+    where = "choose another in Settings → AI (List Models shows what there is)"
+    if entry is None:
+        return f"{model} isn't in Nano-GPT's list of models, so it may have been retired: {where}"
+    if entry.get("available") is False:
+        return f"Nano-GPT's list of models says {model} isn't available now: {where}"
+    return ""
+
+
+def _explained(exc: AIError, settings: dict) -> AIError:
+    """A refusal that may be the model's being gone, with that said if it is."""
+    if exc.status != 404 and not (exc.status in (400, 422) and re.search(
+            r"model|parameter", str(exc), re.IGNORECASE)):
+        return exc
+    trouble = _model_trouble(settings)
+    if not trouble:
+        return exc
+    explained = AIError(f"{exc} ({trouble}.)")
+    explained.status = exc.status
+    return explained
+
+
+def chat(messages, settings: dict, **kwargs) -> str:
+    """One chat completion (_chat, which says what it takes); returns the
+    assistant's text. TooManyPictures, with the limit, when the model refused it
+    for having more pictures than it takes: whoever built the messages can ask
+    again with fewer in each request, and picture_limit knows from then on."""
+    try:
+        return _chat(messages, settings, **kwargs)
+    except (NotConfigured, Refused, SearchUnavailable, Stopped):
+        raise
+    except AIError as exc:
+        limit = picture_limit_said(str(exc), outbound.text_of(messages)[1])
+        if limit is None:
+            raise
+        _picture_limits[_model_key(settings)] = limit
+        raise TooManyPictures(str(exc), limit) from exc
+
+
+def _chat(messages, settings: dict, *, json_reply: bool = True, online: bool = False,
+          max_tokens: int = MAX_REPLY_TOKENS, temperature: float = 0.0,
+          reasoning: str = REASONING_EFFORT, cancel=None) -> str:
     """One chat completion; returns the assistant's text.
 
     `messages` is the OpenAI shape: [{"role", "content"}], content a string
@@ -1376,6 +1498,36 @@ def chat(messages, settings: dict, *, json_reply: bool = True, online: bool = Fa
         # spent a short reply's room thinking (live, Nov 16 2026).
         if str(reasoning or "").lower() in chutes.THINKING_OFF_EFFORTS:
             body["chat_template_kwargs"] = dict(chutes.THINKING_OFF)
+    if _model_key(settings) in _no_extras:
+        return _ordinary_chat(_without_extras(body), text, pictures, settings, online, cancel)
+    try:
+        return _ordinary_chat(body, text, pictures, settings, online, cancel)
+    except SearchUnavailable:
+        raise
+    except AIError as exc:
+        if (exc.status not in (400, 422) or not _EXTRAS_WORDS.search(str(exc))
+                or picture_limit_said(str(exc), pictures) is not None):
+            raise _explained(exc, settings) from exc
+    # Refused for something it was asked with, which is often one of the settings the
+    # request can do without: once more with none of them.
+    try:
+        answer = _ordinary_chat(_without_extras(body), text, pictures, settings, online, cancel)
+    except (Stopped, SearchUnavailable):
+        raise
+    except AIError as exc:
+        raise _explained(exc, settings) from exc
+    _no_extras.add(_model_key(settings))
+    return answer
+
+
+def _without_extras(body: dict) -> dict:
+    return {key: value for key, value in body.items() if key not in EXTRAS}
+
+
+def _ordinary_chat(body: dict, text: str, pictures: int, settings: dict, online: bool,
+                   cancel=None) -> str:
+    """One request to an OpenAI-compatible endpoint, outside Privacy Mode, and the text
+    of its reply. `text` and `pictures` are what outbound.text_of found in it."""
     url = f"{settings[SETTING_BASE_URL]}/chat/completions"
     where, protection = destination(settings, online)
     what = _what(text, pictures, body["model"])

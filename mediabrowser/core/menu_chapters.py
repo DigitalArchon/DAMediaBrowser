@@ -273,16 +273,21 @@ def _describe(video: dict, context: str) -> str:
     return "\n".join(lines)
 
 
-def _instructions(disc: DiscMenu, video: dict, translate: bool) -> str:
-    unreached = [i + 1 for i in range(len(video["chapters"])) if i not in disc.chapters()]
+def _instructions(disc: DiscMenu, video: dict, translate: bool,
+                  others: bool = True, not_songs=()) -> str:
+    """What the reply is to be. `others` False: only this request's buttons, the
+    chapters no button plays being asked about in a later one. `not_songs`: chapters
+    whose button an earlier request found not to be a song."""
+    unreached = [i + 1 for i in range(len(video["chapters"]))
+                 if i not in disc.chapters() or i in not_songs]
     rules = [
         "For every button give \"title\": the item's text exactly as the menu writes "
         "it, without its list number (\"4. TxRxN\" is \"TxRxN\"), keeping any "
         "credit such as \"(feat. K.NOVA)\". Where the typeface makes letters "
         "ambiguous - a capital I drawn like a lowercase l, 0 and O - write the "
         "song's official spelling (\"Isora!\", not \"lsora!\"). If the button isn't a "
-        "song at all - \"Play All\", \"Back\" - set \"is_title\" false, and name "
-        "its chapter in \"others\" as below.",
+        "song at all - \"Play All\", \"Back\" - set \"is_title\" false"
+        + (", and name its chapter in \"others\" as below." if others else "."),
     ]
     if translate:
         rules.append(
@@ -294,8 +299,10 @@ def _instructions(disc: DiscMenu, video: dict, translate: bool) -> str:
     else:
         rules.append("Leave original_title null.")
     rules.append(
-        (f"No button plays chapter(s) {', '.join(map(str, unreached))}. " if unreached
-         else "")
+        "Give only the buttons shown here, by the numbers they have here, and leave "
+        "\"others\" empty: the rest of the menu is read separately." if not others else
+        (f"No {'song ' if not_songs else ''}button plays chapter(s) "
+         f"{', '.join(map(str, unreached))}. " if unreached else "")
         + "For each chapter no song button plays, say in \"others\" what it is from "
         "its place among the songs and its length - \"Opening\", \"Intro to <next "
         "song>\" for a film before a song, \"MC\", \"Encore break\", \"End "
@@ -311,10 +318,48 @@ def _instructions(disc: DiscMenu, video: dict, translate: bool) -> str:
     return "\n".join(rules) + f"\n\nReply with exactly this shape:\n{example}"
 
 
+def _batches(disc: DiscMenu, limit: int | None) -> list[list[int]]:
+    """The buttons' numbers (from 1), split so that each request has no more than
+    `limit` pictures: each button's own, and the page it is on if there's room for
+    any. One request with them all when they fit, or there's no limit."""
+    numbers = list(range(1, len(disc.buttons) + 1))
+    if limit is None or _pictures(disc, None) <= limit:
+        return [numbers]
+    pages = limit > 1
+    batches: list[list[int]] = []
+    batch: list[int] = []
+    # Page by page, so that a page is shown in as few of them as can be.
+    for number in sorted(numbers, key=lambda n: (disc.buttons[n - 1].page, n)):
+        if batch and _pictures(disc, [*batch, number], pages) > limit:
+            batches.append(sorted(batch))
+            batch = []
+        batch.append(number)
+    return [*batches, sorted(batch)]
+
+
+def _pages_of(disc: DiscMenu, numbers) -> list[MenuPage]:
+    """The pages to show with these buttons (None: all of them)."""
+    if numbers is None:
+        return [p for p in disc.pages if p.picture]
+    shown = {disc.buttons[n - 1].page for n in numbers}
+    return [p for i, p in enumerate(disc.pages) if i in shown and p.picture]
+
+
+def _pictures(disc: DiscMenu, numbers, pages: bool = True) -> int:
+    buttons = disc.buttons if numbers is None else [disc.buttons[n - 1] for n in numbers]
+    return (len(_pages_of(disc, numbers)) if pages else 0) + sum(
+        1 for b in buttons if b.picture)
+
+
 def build_messages(video: dict, disc: DiscMenu, context: str = "",
-                   translate: bool = True) -> list[dict]:
+                   translate: bool = True, numbers: list[int] | None = None,
+                   pages_too: bool = True, read: dict | None = None) -> list[dict]:
+    """The request to read the menu. `numbers`: only these buttons, the menu being
+    read in several requests; `read` is then None but for the last, which is given
+    what the others read ({"buttons": [...]}) and asked about the chapters no
+    button plays."""
     parts = [ai.text_part(_describe(video, context))]
-    pages = [p for p in disc.pages if p.picture]
+    pages = _pages_of(disc, numbers) if pages_too else []
     if pages:
         parts.append(ai.text_part(f"The disc's scene-selection menu ({len(pages)} page(s)):"))
         for page in pages:
@@ -324,6 +369,8 @@ def build_messages(video: dict, disc: DiscMenu, context: str = "",
         "the chapter the disc's navigation says it plays:"
     ))
     for n, entry in enumerate(disc.buttons, start=1):
+        if numbers is not None and n not in numbers:
+            continue
         chapter = video["chapters"][entry.chapter]
         parts.append(ai.text_part(
             f"Button {n} plays chapter {entry.chapter + 1} "
@@ -333,7 +380,22 @@ def build_messages(video: dict, disc: DiscMenu, context: str = "",
             parts.append(ai.image_part(entry.picture))
         else:
             parts.append(ai.text_part("(no picture could be made of this button)"))
-    parts.append(ai.text_part(_instructions(disc, video, translate)))
+    not_songs = set()
+    if read:
+        lines = []
+        for entry in read["buttons"]:
+            index = disc.buttons[entry["button"] - 1].chapter
+            if entry.get("is_title") is False:
+                not_songs.add(index)
+            elif entry.get("title"):
+                lines.append((index, f"  chapter {index + 1}: {entry['title']}"))
+        if lines:
+            parts.append(ai.text_part(
+                "The menu's other buttons have been read already, and name:\n"
+                + "\n".join(line for _, line in sorted(lines))))
+    parts.append(ai.text_part(_instructions(
+        disc, video, translate, others=numbers is None or read is not None,
+        not_songs=not_songs)))
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": parts},
@@ -419,17 +481,58 @@ def parse_reply(text, video: dict, disc: DiscMenu, model: str = "") -> ai_chapte
 def ask(video: dict, disc: DiscMenu, settings: dict, context: str = "",
         translate: bool = True, chat=ai.chat, cancel=None) -> ai_chapters.Result:
     """Have the model read the menu. No web search: everything it needs is
-    in the pictures. Once `cancel` is set (Read the Menu's Stop) nothing more is
-    sent - not a request still waiting on Privacy Mode's attestation, nor the
-    request again to have an answer that isn't JSON fixed: Cancelled."""
-    messages = build_messages(video, disc, context, translate)
-    if cancel is not None and cancel.is_set():
-        raise Cancelled("cancelled")
-    if chat is ai.chat:
+    in the pictures. A model that takes only so many pictures in a request is
+    sent the menu in as many as that needs. Once `cancel` is set (Read the
+    Menu's Stop) nothing more is sent - not a request still waiting on Privacy
+    Mode's attestation, nor the next part of the menu, nor the request again to
+    have an answer that isn't JSON fixed: Cancelled."""
+    def send(messages) -> dict:
+        if cancel is not None and cancel.is_set():
+            raise Cancelled("cancelled")
+        if chat is not ai.chat:
+            reply = chat(messages, settings)
+            return reply if isinstance(reply, dict) else ai.parse_json_reply(reply)
         try:
-            reply = ai.chat_json(messages, settings, cancel=cancel)
+            return ai.chat_json(messages, settings, cancel=cancel)
         except ai.Stopped:
             raise Cancelled("cancelled") from None
-    else:
-        reply = chat(messages, settings)
+
+    limit = ai.picture_limit(settings)
+    while True:
+        try:
+            reply = _read_in_parts(video, disc, context, translate, limit, send)
+            break
+        except ai.TooManyPictures as exc:
+            # Known now, so the menu goes again in requests of that many.
+            if limit is not None and exc.limit >= limit:
+                raise
+            limit = exc.limit
     return parse_reply(reply, video, disc, model=ai.model_name(settings))
+
+
+def _read_in_parts(video, disc, context, translate, limit, send) -> dict:
+    """The model's reply to the whole menu, asked for in one request or - past
+    `limit` pictures - several, put together as one."""
+    batches = _batches(disc, limit)
+    if len(batches) == 1:
+        fits = limit is None or _pictures(disc, None) <= limit
+        return send(build_messages(video, disc, context, translate, pages_too=fits))
+    whole: dict = {"show": None, "buttons": [], "others": [], "notes": ""}
+    notes = []
+    for i, numbers in enumerate(batches):
+        last = i == len(batches) - 1
+        reply = send(build_messages(
+            video, disc, context, translate, numbers, pages_too=limit > 1,
+            read=whole if last else None))
+        for entry in reply.get("buttons") or []:
+            number = ai_chapters._seconds(entry.get("button")) if isinstance(entry, dict) else None
+            # Only what it was shown: a button it wasn't is another request's to read.
+            if number is not None and int(number) in numbers:
+                whole["buttons"].append({**entry, "button": int(number)})
+        whole["show"] = whole["show"] or reply.get("show")
+        if last:
+            whole["others"] = reply.get("others") or []
+        if note := ai_chapters._clean(reply.get("notes")):
+            notes.append(note)
+    whole["notes"] = " ".join(notes)
+    return whole

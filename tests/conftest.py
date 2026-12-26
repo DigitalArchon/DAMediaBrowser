@@ -153,6 +153,8 @@ def fresh_provider_caches(monkeypatch):
     from mediabrowser.core import ai
 
     monkeypatch.setattr(ai, "_listings", {})
+    monkeypatch.setattr(ai, "_picture_limits", {})
+    monkeypatch.setattr(ai, "_no_extras", set())
     monkeypatch.setattr(ai, "_chutes_shared", None)
 
 

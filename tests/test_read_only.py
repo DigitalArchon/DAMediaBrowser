@@ -67,6 +67,7 @@ REVIEWED = {
     "core/chapter_export.py": 1,  # an export, refused inside any library
     "core/config.py": 2,        # the data folders, made and kept to their owner (0700)
     "core/dvd.py": 1,           # a DVD's sectors into ffmpeg's input, a pipe
+    "core/frames.py": 1,        # frames into ffmpeg's input, a pipe
     "core/library.py": 2,       # covers renamed within ARTWORK_DIR; folders to list, to a pipe
     "core/player.py": 2,        # mpv's socket, in the session's runtime folder
     # settings, library files and backups, and a damaged one set aside beside where it was

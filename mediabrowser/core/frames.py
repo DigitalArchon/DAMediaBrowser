@@ -108,6 +108,24 @@ def grab(video: dict, seconds: float, width: int = FRAME_WIDTH, position=None) -
     return stdout
 
 
+def sheet(pictures: list[bytes], columns: int) -> bytes | None:
+    """Several frames of one video as one JPEG: a grid, `columns` wide, read left to
+    right and then down, each frame at its own size. None if it couldn't be made."""
+    rows = -(-len(pictures) // columns)
+    returncode, stdout = run_ffmpeg(
+        [
+            "ffmpeg", "-v", "error",
+            "-f", "image2pipe", "-framerate", "1", "-c:v", "mjpeg", "-i", "-",
+            "-vf", f"tile={columns}x{rows}", "-frames:v", "1",
+            "-q:v", str(JPEG_QUALITY), "-f", "image2pipe", "-c:v", "mjpeg", "-",
+        ],
+        lambda pipe, stop: pipe.write(b"".join(pictures)),
+    )
+    if returncode != 0 or not stdout.startswith(b"\xff\xd8"):
+        return None
+    return stdout
+
+
 def run_ffmpeg(args, feed=None, timeout: float = TIMEOUT_SECONDS) -> tuple[int | None, bytes]:
     """Run ffmpeg for what it writes to its output, and (returncode,
     output); None for a returncode when it couldn't run or took too long.
