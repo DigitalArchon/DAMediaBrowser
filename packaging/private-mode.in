@@ -45,10 +45,14 @@ dnspython>=2.9.2
 # GHSA-c576-wqhc-7pm8; Dec 2026). certifi 2026.11.20 is the CA bundle of Dec 2026.
 urllib3>=2.8.1
 # cryptography, which the TEE checks (core/dcap.py, nras.py), tinfoil and sigstore verify
-# with: 50.0.2, what both locks ship (appimage/requirements.txt too), as a floor the
-# author's other apps share, so that a relock can't stand still on an older one (Nov 14
-# 2026).
-cryptography>=50.0.2
+# with: 51.0.1, what both locks ship (appimage/requirements.txt too), its wheels built
+# with OpenSSL 4.1.1 where 50.0.2's had 4.0.3 (OpenSSL's advisory of 1 Dec 2026 is fixed
+# from 4.0.4), as a floor the author's other apps share, so that a relock can't stand
+# still on an older one (Dec 2026).
+cryptography>=51.0.1
+# Pygments, under rich, which sigstore prints with: 2.21.1 fixes lexers that some text
+# kept busy for very long, or for ever (Dec 2026). Nothing here colours code with it.
+pygments>=2.21.1
 # httpx2 and httpcore2, the transport of the openai package tinfoil imports (its client
 # classes, which this app doesn't use: its requests go through httpx): 2.18.0 fixes a
 # Proxy-Authorization header kept on a redirect to another origin, lines buffered without

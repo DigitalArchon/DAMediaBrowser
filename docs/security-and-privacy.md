@@ -297,7 +297,7 @@ client checks nothing, so it is not used. For each request:
   among the sets Chutes publishes. An instance that falls short, or whose GPUs NVIDIA did
   not vouch for, is left out, said, and never sealed to; with none left, nothing is sent.
 - The request is sealed to one attested instance with ML-KEM-768 and ChaCha20-Poly1305,
-  from the `cryptography` package already pinned (50.0.2): nothing new is installed, and
+  from the `cryptography` package already pinned (51.0.1): nothing new is installed, and
   where the `cryptography` in use has no ML-KEM, Chutes' encrypted models are refused in
   words. Each nonce is used once and never again.
 - The reply streams, each piece opened with a key made for this request and held to its

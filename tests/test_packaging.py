@@ -83,11 +83,11 @@ def test_the_build_stops_on_one_it_does_not_carry(tmp_path):
 def test_a_source_install_takes_no_cryptography_older_than_the_appimage_ships():
     """The TEE checks verify Intel's and NVIDIA's signatures with cryptography (and
     tinfoil, sigstore and keyring's SecretStorage use it): wherever dependencies are
-    declared for a source install, it is floored at what both locks ship, 50.0.2, as the
-    author's other apps floor it (Nov 14 2026)."""
+    declared for a source install, it is floored at what both locks ship, 51.0.1, as the
+    author's other apps floor it (Dec 26 2026)."""
     import tomllib
 
-    floor = "cryptography>=50.0.2"
+    floor = "cryptography>=51.0.1"
     dependencies = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
         "dependencies"]
     assert floor in dependencies
@@ -96,7 +96,7 @@ def test_a_source_install_takes_no_cryptography_older_than_the_appimage_ships():
     for lock in ("packaging/private-mode.lock", "packaging/appimage/requirements.txt"):
         pinned = re.search(r"^cryptography==([\d.]+)", (ROOT / lock).read_text(), re.M)
         assert pinned, lock
-        assert tuple(int(n) for n in pinned.group(1).split(".")) >= (50, 0, 2), lock
+        assert tuple(int(n) for n in pinned.group(1).split(".")) >= (51, 0, 1), lock
 
 
 # --- what the locks pin ----------------------------------------------------------------
