@@ -42,7 +42,8 @@ def file_video(starts=(0.0,), duration=1212.0, titles=None, origin=None, kind="f
 
 
 class FakeServices:
-    """Answers from what a test sets; records every call."""
+    """Answers from what a test sets; records every call. What asks the AI
+    takes one request from the run's budget, as the real ones do as each goes."""
 
     def __init__(self):
         self.calls = []
@@ -70,11 +71,13 @@ class FakeServices:
         self.calls.append(("media", release_id))
         return self.media[release_id]
 
-    def better_queries(self, video, context, tried, found, settings):
+    def better_queries(self, video, context, tried, found, settings, cancel, allowance):
+        allowance.spend()
         self.calls.append(("better_queries", tuple(tried)))
         return "the show", list(self.queries)
 
-    def choose_release(self, video, context, candidates, settings):
+    def choose_release(self, video, context, candidates, settings, cancel, allowance):
+        allowance.spend()
         self.calls.append(("choose", tuple(c.release["id"] for c in candidates)))
         if callable(self.choice):
             return self.choice(candidates)
@@ -90,15 +93,18 @@ class FakeServices:
             raise self.menu
         return self.menu
 
-    def ask_menu(self, video, disc, settings, context, translate):
+    def ask_menu(self, video, disc, settings, context, translate, cancel, allowance):
+        allowance.spend()
         self.calls.append(("ask_menu",))
         return self.menu_answer
 
-    def look(self, situation, settings, cancel):
+    def look(self, situation, settings, cancel, allowance):
+        allowance.spend()
         self.calls.append(("look", situation.mode))
         return self.look_answer(situation)
 
-    def translate(self, titles, settings):
+    def translate(self, titles, settings, cancel, allowance):
+        allowance.spend()
         self.calls.append(("translate", tuple(titles)))
         return [(self.translations.get(t, t), t if t in self.translations else None)
                 for t in titles]

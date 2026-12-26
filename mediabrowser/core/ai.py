@@ -263,6 +263,11 @@ class Stopped(AIError):
     nothing more is asked."""
 
 
+class OutOfRequests(AIError):
+    """The run this is for has made as many requests as it may (`allowance`): this one
+    was never sent."""
+
+
 # What Was Sent's word for a request Stop kept from going.
 STOPPED = outbound.STOPPED_BEFORE
 
@@ -278,6 +283,20 @@ def _unless_stopped(cancel, service: str, url: str, what: str, protection: str,
         outbound.record(service, url, what, protection, "Not sent",
                         outbound.STOPPED_UNSENT, STOPPED, text)
         raise Stopped(STOPPED)
+
+
+def _may_go(settings: dict | None, cancel, allowance, service: str, url: str, what: str,
+            protection: str, text: str) -> None:
+    """The last look before any request goes to a model, the first time or again: Stop
+    (_unless_stopped); what Settings allows now (_tightened), which may have changed while
+    an enclave was attested or an earlier request was out; and the run's allowance, which
+    this request comes out of."""
+    _unless_stopped(cancel, service, url, what, protection, text)
+    held = _tightened(settings) if settings is not None else ""
+    if held:
+        raise NotConfigured(held)
+    if allowance is not None:
+        allowance.spend()
 
 
 def key_in_clear_held(address: str) -> str:
@@ -1331,6 +1350,10 @@ def _tightened(settings: dict) -> str:
 # {(address, model): limit}, for as long as the app runs. No list of models says it
 # (Nano-GPT's has no field for it, Dec 2026): it is learned from the refusal.
 _picture_limits: dict = {}
+# How many a minute, or a day, is a limit on the account and not on a request.
+_RATE_RE = re.compile(
+    r"\b(?:per|an?|each|every)\s+(?:second|minute|hour|day|week|month)\b"
+    r"|/\s*(?:s|sec|m|min|h|hr|hour|day)\b|\brate\b|\bquota\b", re.IGNORECASE)
 _LIMIT_RE = re.compile(
     r"(?:max(?:imum)?|at most|up to|limit(?:ed)?|no more than|only|>)\D{0,24}?(\d+)"
     # A size, not a count: "maximum image size is 5 MB".
@@ -1360,7 +1383,7 @@ def picture_limit(settings: dict) -> int | None:
 def picture_limit_said(message: str, sent: int) -> int | None:
     """The limit in a refusal of `sent` pictures as too many ("A maximum of 10 image
     inputs is allowed per request"), or None when that isn't what it says."""
-    if not re.search(r"image|picture|photo", message, re.IGNORECASE):
+    if not re.search(r"image|picture|photo", message, re.IGNORECASE) or _RATE_RE.search(message):
         return None
     limits = [int(n) for n in _LIMIT_RE.findall(message)]
     return next((n for n in limits if 0 < n < sent), None)
@@ -1404,10 +1427,13 @@ def _model_trouble(settings: dict) -> str:
     return ""
 
 
-def _explained(exc: AIError, settings: dict) -> AIError:
-    """A refusal that may be the model's being gone, with that said if it is."""
+def _explained(exc: AIError, settings: dict, cancel=None) -> AIError:
+    """A refusal that may be the model's being gone, with that said if it is. Nothing is
+    looked up for it once Stop is pressed, or the AI is switched off."""
     if exc.status != 404 and not (exc.status in (400, 422) and re.search(
             r"model|parameter", str(exc), re.IGNORECASE)):
+        return exc
+    if (cancel is not None and cancel.is_set()) or _tightened(settings):
         return exc
     trouble = _model_trouble(settings)
     if not trouble:
@@ -1424,10 +1450,13 @@ def chat(messages, settings: dict, **kwargs) -> str:
     again with fewer in each request, and picture_limit knows from then on."""
     try:
         return _chat(messages, settings, **kwargs)
-    except (NotConfigured, Refused, SearchUnavailable, Stopped):
+    except (NotConfigured, Refused, SearchUnavailable, Stopped, OutOfRequests):
         raise
     except AIError as exc:
-        limit = picture_limit_said(str(exc), outbound.text_of(messages)[1])
+        # Only a request refused as wrong says what the model takes: a 429 is how many
+        # may be sent in a while.
+        limit = picture_limit_said(str(exc), outbound.text_of(messages)[1]) \
+            if exc.status in (None, 400, 413, 422) else None
         if limit is None:
             raise
         _picture_limits[_model_key(settings)] = limit
@@ -1436,7 +1465,8 @@ def chat(messages, settings: dict, **kwargs) -> str:
 
 def _chat(messages, settings: dict, *, json_reply: bool = True, online: bool = False,
           max_tokens: int = MAX_REPLY_TOKENS, temperature: float = 0.0,
-          reasoning: str = REASONING_EFFORT, cancel=None) -> str:
+          reasoning: str = REASONING_EFFORT, cancel=None, allowance=None,
+          plain: bool = False) -> str:
     """One chat completion; returns the assistant's text.
 
     `messages` is the OpenAI shape: [{"role", "content"}], content a string
@@ -1450,6 +1480,11 @@ def _chat(messages, settings: dict, *, json_reply: bool = True, online: bool = F
     `cancel` (a threading.Event), once set - Detect Chapters' Stop - keeps the
     request from going if it hasn't yet: Stopped (_unless_stopped). One already
     sent is let go of by its caller.
+
+    `allowance`, for a run that may make only so many requests: its spend() is
+    called as each goes, one made again here included, and raises OutOfRequests
+    to keep it from going. `plain`: without the settings a request can do
+    without (EXTRAS), as it is asked again for a model that refused them.
     """
     if not is_configured(settings):
         raise NotConfigured(not_ready(settings))
@@ -1457,11 +1492,12 @@ def _chat(messages, settings: dict, *, json_reply: bool = True, online: bool = F
     if stopped:
         raise NotConfigured(stopped)
     session = session_of(settings)
+    searched = online
     if session is None and not settings.get(FROM_FORM):
         # The web search switched off since this began is off for it too.
-        online = online and privacy.allowed(privacy.WEB_SEARCH, store.load_app_settings())
+        searched = online and privacy.allowed(privacy.WEB_SEARCH, store.load_app_settings())
     body = {
-        "model": model_name(settings, online and session is None),
+        "model": model_name(settings, searched and session is None),
         "messages": messages,
         "max_tokens": max_tokens,
         "temperature": temperature,
@@ -1471,7 +1507,8 @@ def _chat(messages, settings: dict, *, json_reply: bool = True, online: bool = F
     if json_reply:
         body["response_format"] = {"type": "json_object"}
     text, pictures = outbound.text_of(messages)
-    if pictures:
+    # Its provider's list may have to be fetched to tell: not once Stop is pressed.
+    if pictures and not (cancel is not None and cancel.is_set()):
         blind = vision_refusal(settings, active_model(settings), pictures)
         if blind:
             outbound.record(_service(settings[SETTING_BASE_URL]), settings[SETTING_BASE_URL],
@@ -1479,7 +1516,8 @@ def _chat(messages, settings: dict, *, json_reply: bool = True, online: bool = F
                             "Not sent", outbound.REFUSED, blind, text)
             raise Refused(blind)
     if session is not None:
-        return _private_chat(body, messages, session, settings, cancel=cancel)
+        return _private_chat(body, messages, session, settings, cancel=cancel,
+                             allowance=allowance)
     if private_ai.sealed_only(body["model"]):
         raise Refused(f"Nothing was sent. {_sealed_only_message(body['model'])}")
     # When in doubt, sealed: whatever the settings say, a sealed host or one of Chutes'
@@ -1489,7 +1527,7 @@ def _chat(messages, settings: dict, *, json_reply: bool = True, online: bool = F
     if refused:
         raise Refused(refused)
     if protocol_of(settings[SETTING_BASE_URL]) == "anthropic":
-        return _anthropic_chat(body, messages, settings, cancel=cancel)
+        return _anthropic_chat(body, messages, settings, cancel=cancel, allowance=allowance)
     if provider_of(settings[SETTING_BASE_URL]) == CHUTES:
         from . import chutes
         # Chutes' models run on vLLM, which takes no reasoning effort: their chat
@@ -1498,24 +1536,27 @@ def _chat(messages, settings: dict, *, json_reply: bool = True, online: bool = F
         # spent a short reply's room thinking (live, Nov 16 2026).
         if str(reasoning or "").lower() in chutes.THINKING_OFF_EFFORTS:
             body["chat_template_kwargs"] = dict(chutes.THINKING_OFF)
-    if _model_key(settings) in _no_extras:
-        return _ordinary_chat(_without_extras(body), text, pictures, settings, online, cancel)
+    plain = plain or _model_key(settings) in _no_extras
+    if plain:
+        body = _without_extras(body)
     try:
-        return _ordinary_chat(body, text, pictures, settings, online, cancel)
+        return _ordinary_chat(body, text, pictures, settings, searched, cancel, allowance)
     except SearchUnavailable:
         raise
     except AIError as exc:
-        if (exc.status not in (400, 422) or not _EXTRAS_WORDS.search(str(exc))
+        if (plain or exc.status not in (400, 422) or not _EXTRAS_WORDS.search(str(exc))
                 or picture_limit_said(str(exc), pictures) is not None):
-            raise _explained(exc, settings) from exc
+            explained = _explained(exc, settings, cancel)
+            if explained is exc:
+                raise
+            raise explained from exc
     # Refused for something it was asked with, which is often one of the settings the
-    # request can do without: once more with none of them.
-    try:
-        answer = _ordinary_chat(_without_extras(body), text, pictures, settings, online, cancel)
-    except (Stopped, SearchUnavailable):
-        raise
-    except AIError as exc:
-        raise _explained(exc, settings) from exc
+    # request can do without: once more with none of them. From the top, so that it is
+    # held to Settings as they are by now: the AI or the web search may have been switched
+    # off, or Privacy Mode on, while the first was out.
+    answer = _chat(messages, settings, json_reply=json_reply, online=online,
+                   max_tokens=max_tokens, temperature=temperature, reasoning=reasoning,
+                   cancel=cancel, allowance=allowance, plain=True)
     _no_extras.add(_model_key(settings))
     return answer
 
@@ -1525,13 +1566,13 @@ def _without_extras(body: dict) -> dict:
 
 
 def _ordinary_chat(body: dict, text: str, pictures: int, settings: dict, online: bool,
-                   cancel=None) -> str:
+                   cancel=None, allowance=None) -> str:
     """One request to an OpenAI-compatible endpoint, outside Privacy Mode, and the text
     of its reply. `text` and `pictures` are what outbound.text_of found in it."""
     url = f"{settings[SETTING_BASE_URL]}/chat/completions"
     where, protection = destination(settings, online)
     what = _what(text, pictures, body["model"])
-    _unless_stopped(cancel, _service(url), url, what, protection, text)
+    _may_go(settings, cancel, allowance, _service(url), url, what, protection, text)
     # Listed as it goes, waiting: its outcome - or Stop - when it comes.
     entry = outbound.begin(_service(url), url, what, protection, f"Sends it {where}", text,
                            stop=cancel)
@@ -1551,7 +1592,14 @@ def _ordinary_chat(body: dict, text: str, pictures: int, settings: dict, online:
     return answer
 
 
-def _anthropic_chat(body: dict, messages, settings: dict, cancel=None) -> str:
+def _status_said(message: str) -> int | None:
+    """The HTTP status in the words of a client that raises no more than words."""
+    said = re.match(r"HTTP (\d{3})\b", message)
+    return int(said[1]) if said else None
+
+
+def _anthropic_chat(body: dict, messages, settings: dict, cancel=None,
+                    allowance=None) -> str:
     """One request to an endpoint that speaks Anthropic's Messages API - Anthropic's own,
     or Chutes' proxy of it - natively (anthropic.py): the key as Anthropic takes it, the
     request streamed and its reply read as OpenAI's, through netguard. Anthropic has no
@@ -1566,7 +1614,7 @@ def _anthropic_chat(body: dict, messages, settings: dict, cancel=None) -> str:
                "temperature": body.get("temperature")}
     if body.get("reasoning_effort"):
         payload["reasoning"] = {"effort": body["reasoning_effort"]}
-    _unless_stopped(cancel, service, url, what, protection, text)
+    _may_go(settings, cancel, allowance, service, url, what, protection, text)
     entry = outbound.begin(service, url, what, protection, f"Sends it {where}", text,
                            stop=cancel)
     try:
@@ -1580,7 +1628,9 @@ def _anthropic_chat(body: dict, messages, settings: dict, cancel=None) -> str:
             else str(exc)
         refused = "nothing was sent" in message.lower() or "not https" in message.lower()
         outbound.finish(entry, outbound.REFUSED if refused else outbound.FAILED, message)
-        raise (Refused if refused else AIError)(message) from exc
+        failure = (Refused if refused else AIError)(message)
+        failure.status = _status_said(message)
+        raise failure from exc
     except Exception as exc:  # listed, then on as before
         outbound.finish(entry, outbound.FAILED, f"{type(exc).__name__}: {exc}")
         raise
@@ -1722,7 +1772,7 @@ def _checked_with(session) -> str:
 
 
 def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
-                  settings: dict | None = None, cancel=None) -> str:
+                  settings: dict | None = None, cancel=None, allowance=None) -> str:
     """One request in Privacy Mode. In order, each step before anything
     reaches the model:
 
@@ -1765,6 +1815,8 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
                  f"ciphertext" if sealed else
                  f"to {model}, attested first, through Nano-GPT's gateway, which can read it")
     service = _service(session.api_url)
+    # Nor is an enclave attested for a request that was stopped before it began.
+    _unless_stopped(cancel, service, session.api_url, what, protection, text)
     try:
         attestation = session.ensure()
     except private_ai.PrivacyError as exc:
@@ -1773,7 +1825,7 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
         raise Refused(str(exc)) from exc
     # The attestation takes seconds (Sigstore, the enclave, its GPUs): a Stop
     # pressed meanwhile is for this request.
-    _unless_stopped(cancel, service, session.api_url, what, protection, text)
+    _may_go(settings, cancel, allowance, service, session.api_url, what, protection, text)
     body = dict(body, model=model)
     # The suite a sealed request goes with, as its attestation says (Attestation.sealing):
     # every sealed call says it, the relay's X25519 too.
@@ -1791,12 +1843,20 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
             return f"{verb} {where}{sealing}"
         return f"Sent it {where}{sealing}: {private_ai.sent_label(checked[0])[0]}"
 
+    def still_wanted():
+        """As _may_go, for a request listed, and counted, already."""
+        if cancel is not None and cancel.is_set():
+            raise Stopped(STOPPED)
+        held = _tightened(settings) if settings is not None else ""
+        if held:
+            raise NotConfigured(held)
+
     # Listed as it goes, waiting: its outcome - or Stop - when it comes.
     entry = outbound.begin(service, session.api_url, what, protection, how("Sends it"), text,
                            stop=cancel)
     try:
         if sealed:
-            answer = _sealed_chat(body, session, mine)
+            answer = _sealed_chat(body, session, mine, still_wanted)
         else:
             result = _tee_stream(f"{session.api_url}/chat/completions", session.api_key,
                                  body)
@@ -1810,8 +1870,10 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
         refused = "nothing was sent" in str(exc).lower()
         outbound.finish(entry, outbound.REFUSED if refused else outbound.FAILED, str(exc),
                         how=how("Sends it"))
-        raise (Refused if refused else AIError)(
-            f"{exc}. Privacy Mode: nothing was sent in the clear") from exc
+        failure = (Refused if refused else AIError)(
+            f"{exc}. Privacy Mode: nothing was sent in the clear")
+        failure.status = _status_said(str(exc))
+        raise failure from exc
     except AIError as exc:
         outbound.finish(entry, outbound.REFUSED if isinstance(exc, Refused) else outbound.FAILED,
                         str(exc), how=how("Sends it"))
@@ -1829,19 +1891,37 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
     return answer
 
 
-def _sealed_chat(body: dict, session: private_ai.PrivacySession, receipts=None) -> str:
+def _sealed_chat(body: dict, session: private_ai.PrivacySession, receipts=None,
+                 still_wanted=None) -> str:
     """Seal `body` to the enclave, and open its reply. The router takes how
     hard a model thinks in each family's own spelling (sealed.shape_body),
     so the effort goes to it as {"effort": ...}, not as the top-level field
     the ordinary endpoint takes: asked that way, a model that thinks only
-    when told to would think."""
+    when told to would think.
+
+    `still_wanted` raises when the request isn't any more. The clients send one
+    once more themselves when the enclave's key has changed - it couldn't be
+    opened the first time, so it is no second request in a run's allowance -
+    and say so before they seal it again (`reattested`)."""
     payload = dict(body)
     effort = payload.pop("reasoning_effort", None)
     if effort:
         payload["reasoning"] = {"effort": effort}
     client = session.sealed_client()
-    with client.request(session.model, payload) as response:
-        result = _consume(client.lines(response))
+    accept = client.reattested
+
+    def reattested(model, attestation):
+        if still_wanted is not None:
+            still_wanted()
+        if accept is not None:
+            accept(model, attestation)
+
+    client.reattested = reattested
+    try:
+        with client.request(session.model, payload) as response:
+            result = _consume(client.lines(response))
+    finally:
+        client.reattested = accept
     client.finish(result["finish_reason"], result["done"])
     receipt = session.check_reply(result["id"])
     if receipts is not None:

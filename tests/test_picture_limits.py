@@ -13,7 +13,17 @@ import urllib.error
 
 import pytest
 
-from mediabrowser.core import ai, ai_chapters, frames, menu_chapters, outbound
+from mediabrowser.core import (
+    ai,
+    ai_chapters,
+    ai_musicbrainz,
+    autoname,
+    frames,
+    menu_chapters,
+    outbound,
+    privacy,
+    store,
+)
 from tests.test_ai import FakeResponse
 from tests.test_ai_chapters import chapters, video
 
@@ -77,6 +87,8 @@ class TestTheLimitInARefusal:
         ("Image dimensions exceed the maximum of 8000 pixels", 9000, None),
         ("A maximum of 10 image inputs is allowed per request", 10, None),
         ("maximum of 10 requests a minute", 11, None),
+        ("You may send at most 5 image requests per minute", 11, None),
+        ("Image rate limit reached: limit 5", 11, None),
         (VAGUE, 11, None),
     ])
     def test_is_read_where_it_is_one(self, message, sent, limit):
@@ -91,6 +103,18 @@ class TestTheLimitInARefusal:
         assert ai.picture_limit(settings()) == 2
         assert ai.picture_limit(settings("openai/other")) is None
         assert server.lists == [], "it said what was wrong: nothing to look up"
+
+
+    @pytest.mark.parametrize("status", [429, 402, 503])
+    def test_a_refusal_for_another_reason_isnt_one(self, server, status):
+        """Only a request refused as wrong says what the model takes: "limited to 5 images"
+        with a 429 is how many a minute, and was kept as the model's limit until the app
+        was closed."""
+        server.answer = lambda body: (status, "You are limited to 5 images for now")
+        with pytest.raises(ai.AIError) as caught:
+            menu_chapters.ask(title(11), menu(10), settings())
+        assert not isinstance(caught.value, ai.TooManyPictures)
+        assert len(server.asked) == 1 and ai.picture_limit(settings()) is None
 
 
 class TestSettingsAModelDoesntTake:
@@ -125,6 +149,50 @@ class TestSettingsAModelDoesntTake:
         assert len(server.asked) == 1
 
 
+class TestSettingsChangedWhileItWasAsked:
+    """Asked once more, a request is held to Settings as they are then, as it was the
+    first time: what was switched off meanwhile is off for it."""
+
+    ASK = [{"role": "user", "content": "hi"}]
+
+    def refused_after(self, server, **changed):
+        """The model refuses the first request for its settings, once `changed` is saved."""
+        def answer(body):
+            if len(server.asked) == 1:
+                saved = store.load_app_settings()
+                saved.update(changed)
+                store.save_app_settings(saved)
+                return 400, VAGUE
+            return "fine"
+
+        server.answer = answer
+
+    @pytest.mark.parametrize("changed, said", [
+        ({privacy.AI: False}, "Settings → Privacy"),
+        ({ai.SETTING_PRIVACY_MODE: True}, "Privacy Mode was switched on"),
+    ])
+    def test_it_doesnt_go_again(self, server, changed, said):
+        self.refused_after(server, **changed)
+        with pytest.raises(ai.NotConfigured, match=said):
+            ai.chat(self.ASK, settings())
+        assert len(server.asked) == 1 and server.lists == []
+
+    def test_nor_with_a_web_search_switched_off(self, server):
+        self.refused_after(server, **{privacy.WEB_SEARCH: False})
+        assert ai.chat(self.ASK, settings(), online=True) == "fine"
+        assert [":online" in body["model"] for body in server.asked] == [True, False]
+
+    def test_nor_is_the_list_of_models_looked_up(self, server):
+        def answer(body):
+            store.save_app_settings({privacy.AI: False})
+            return 404, "not found"
+
+        server.answer = answer
+        with pytest.raises(ai.AIError, match="not found"):
+            ai.chat(self.ASK, settings())
+        assert server.lists == []
+
+
 class TestAModelThatIsGone:
     def test_is_said_to_be(self, server):
         server.answer = lambda body: (400, VAGUE)
@@ -153,6 +221,19 @@ class TestAModelThatIsGone:
         with pytest.raises(ai.AIError) as caught:
             ai.chat([], settings(model))
         assert "list of models" not in str(caught.value) and VAGUE in str(caught.value)
+
+
+    def test_isnt_looked_up_once_stopped(self, server):
+        cancel = threading.Event()
+
+        def answer(body):
+            cancel.set()
+            return 404, "not found"
+
+        server.answer = answer
+        with pytest.raises(ai.AIError):
+            ai.chat([], settings("acme/old-model"), cancel=cancel)
+        assert len(server.asked) == 1 and server.lists == []
 
 
 def menu(buttons, pages=1, chapters_before=1):
@@ -242,17 +323,131 @@ class TestALongMenu:
         assert len(server.asked) == 2
 
 
+def read_off(body):
+    """What a model reads off the buttons it was sent."""
+    text = text_in(body["messages"])
+    return json.dumps({"buttons": [
+        {"button": n, "title": f"Song {n}", "is_title": True}
+        for n in range(1, 30) if f"Button {n} plays" in text]})
+
+
+class TestIdentifyLibrary:
+    """A whole run over one disc, with the real requests: how many are made, and Stop."""
+
+    def run(self, buttons=4, budget=40, cancel=None):
+        disc = title(buttons + 1)
+        services = autoname.Services()
+        services.read_menu = lambda vid, cancel: menu(buttons)
+        outcomes = []
+        left = autoname.run(
+            [("v", disc)], autoname.Options(methods={autoname.MENU}, ai_budget=budget),
+            settings(), services, cancel=cancel, on_outcome=outcomes.append)
+        return left, outcomes
+
+    @pytest.fixture
+    def one_at_a_time(self, server):
+        ai._picture_limits[ai._model_key(settings())] = 1
+        server.answer = read_off
+        return server
+
+    def test_each_part_of_a_menu_is_one_of_the_requests_it_may_make(self, one_at_a_time):
+        budget, (outcome,) = self.run()
+        assert len(one_at_a_time.asked) == 4
+        assert (budget.used, budget.remaining, outcome.ai_used) == (4, 36, 4)
+        assert "AI requests made: 4." in outcome.report_text()
+        assert [c["title"] for c in outcome.change.chapters[1:]] == [
+            "Song 1", "Song 2", "Song 3", "Song 4"]
+
+    def test_a_menu_that_needs_more_than_are_left_isnt_begun(self, one_at_a_time):
+        budget, (outcome,) = self.run(budget=1)
+        assert one_at_a_time.asked == [] and budget.used == 0
+        assert outcome.change is None
+        assert "takes 4 requests" in outcome.log[0] and "1 left" in outcome.log[0]
+
+    def test_one_refused_for_its_pictures_counts_too(self, server):
+        server.answer = lambda body: read_off(body) if pictures_in(body["messages"]) <= 3 else (
+            400, TOO_MANY.format(sent=5, limit=3))
+        budget, (outcome,) = self.run(budget=3)
+        assert [pictures_in(body["messages"]) for body in server.asked] == [5, 3, 3]
+        assert (budget.used, budget.remaining, outcome.ai_used) == (3, 0, 3)
+
+    def test_and_one_asked_again_for_an_answer_that_couldnt_be_read(self, server):
+        server.answer = lambda body: "not JSON"
+        budget, (outcome,) = self.run(budget=1)
+        assert len(server.asked) == 1 and budget.used == 1
+        assert "used up" in outcome.log[0]
+        server.asked.clear()
+        budget, (outcome,) = self.run(budget=5)
+        assert len(server.asked) == 2 and budget.used == 2
+
+    def test_what_was_read_before_they_ran_out_is_kept(self, one_at_a_time):
+        def answer(body):
+            asked = len(one_at_a_time.asked)
+            return ("not JSON" if asked == 2 else read_off(body) if asked != 3 else
+                    '{"buttons": [{"button": 2, "title": "Song 2", "is_title": true}]}')
+
+        one_at_a_time.answer = answer
+        budget, (outcome,) = self.run(budget=4)
+        assert len(one_at_a_time.asked) == 4 and budget.remaining == 0
+        # The second button was asked for twice, so the fourth never was.
+        assert [c["title"] for c in outcome.change.chapters[1:]] == [
+            "Song 1", "Song 2", "Song 3", None]
+        assert "ran out before all of the menu was read" in outcome.report_text()
+
+    def test_stop_keeps_the_rest_of_a_menu_from_going(self, one_at_a_time):
+        cancel = threading.Event()
+
+        def answer(body):
+            cancel.set()
+            return read_off(body)
+
+        one_at_a_time.answer = answer
+        budget, outcomes = self.run(cancel=cancel)
+        assert len(one_at_a_time.asked) == 1 and budget.used == 1
+        assert outcomes == [], "a video stopped part way isn't changed"
+
+    @pytest.mark.parametrize("ask", [
+        lambda services, asking: services.better_queries(title(2), "", ["q"], [], settings(),
+                                                         **asking),
+        lambda services, asking: services.choose_release(
+            title(2), "", [ai_musicbrainz.Candidate({"id": "r", "title": "Live"}, [], "It", True)],
+            settings(), **asking),
+        lambda services, asking: services.translate(["カゲナミ"], settings(), **asking),
+        lambda services, asking: services.look(ai_chapters.Situation(
+            title(2), title(2)["chapters"], ai_chapters.NAME, frames_per_chapter=0),
+            settings(), **asking),
+    ], ids=["better search", "choice", "translation", "look"])
+    def test_every_other_step_counts_and_can_be_stopped_too(self, server, ask, monkeypatch):
+        """An answer that isn't JSON is asked for again: once the budget's gone, or Stop is
+        pressed, it isn't."""
+        monkeypatch.setattr(frames, "cached_grab_many", lambda *a, **kw: {})
+        server.answer = lambda body: "not JSON"
+        budget = autoname.Budget(1)
+        allowance = autoname.Allowance(budget)
+        with pytest.raises(ai.OutOfRequests):
+            ask(autoname.Services(), {"cancel": None, "allowance": allowance})
+        assert len(server.asked) == 1 and budget.used == allowance.used == 1
+
+        cancel = threading.Event()
+        server.asked.clear()
+        server.answer = lambda body: cancel.set() or "not JSON"
+        with pytest.raises((ai.Stopped, frames.Cancelled)):
+            ask(autoname.Services(), {"cancel": cancel,
+                                      "allowance": autoname.Allowance(autoname.Budget(9))})
+        assert len(server.asked) == 1
+
+
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 
 
-def jpeg(colour):
+def jpeg(colour, size="512x288", chroma="yuvj420p"):
     return subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={colour}:size=512x288",
-         "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-"],
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={colour}:size={size}",
+         "-frames:v", "1", "-pix_fmt", chroma, "-f", "image2pipe", "-c:v", "mjpeg", "-"],
         capture_output=True, check=True).stdout
 
 
-def pixels(picture):
+def pixels(picture, cell=288):
     """(width, height, the colour in the middle of each 512x288 cell, row by row)."""
     size = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", "-"],
@@ -267,7 +462,7 @@ def pixels(picture):
         red, green, blue = raw[(y * width + x) * 3:][:3]
         return "red" if red > 150 else "blue" if blue > 150 else "green" if green > 60 else "black"
 
-    return width, height, [at(x, y) for y in range(144, height, 288)
+    return width, height, [at(x, y) for y in range(cell // 2, height, cell)
                            for x in range(256, width, 512)]
 
 
@@ -276,6 +471,22 @@ class TestFramesForAModelWithALimit:
     def test_a_sheet_has_its_frames_in_reading_order(self):
         made = frames.sheet([jpeg("red"), jpeg("green"), jpeg("blue")], 2)
         assert pixels(made) == (1024, 576, ["red", "green", "blue", "black"])
+
+    @needs_ffmpeg
+    @pytest.mark.parametrize("pictures, cell", [
+        ([("red", "512x288"), ("green", "512x384"), ("blue", "512x288")], 384),
+        ([("red", "512x288"), ("green", "512x288", "yuvj444p"), ("blue", "512x288")], 288),
+        ([("red", "512x384"), ("green", "384x288"), ("blue", "512x288")], 384),
+    ], ids=["another shape", "another chroma", "all different"])
+    def test_frames_that_arent_alike_are_all_on_it(self, pictures, cell):
+        """A video whose picture changes size part way: ffmpeg began the sheet again at
+        each change, and only the last frame was on it."""
+        made = frames.sheet([jpeg(*picture) for picture in pictures], 2)
+        assert pixels(made, cell) == (1024, 2 * cell, ["red", "green", "blue", "black"])
+
+    @needs_ffmpeg
+    def test_no_sheet_is_made_with_one_of_them_missing(self):
+        assert frames.sheet([jpeg("red"), b"\xff\xd8not a picture", jpeg("blue")], 2) is None
 
     def situation(self, count, each=2):
         return ai_chapters.Situation(

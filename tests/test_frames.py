@@ -92,6 +92,6 @@ class TestTheCacheCeiling:
         assert len(frames._cache) == 2 and frames._cache_bytes == 20
         frames.cached_grab_many(video, [3.0])
         assert frames._cache_bytes <= 25
-        assert [k[2] for k in frames._cache] == [2.0, 3.0], "the oldest went"
+        assert [k[3] for k in frames._cache] == [2.0, 3.0], "the oldest went"
         frames.clear_cache()
         assert frames._cache_bytes == 0 and not frames._cache

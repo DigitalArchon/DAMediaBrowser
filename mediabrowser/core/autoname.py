@@ -76,9 +76,12 @@ LOCAL_METHODS = (AUDIO,)
 # search and a choice or two between its releases, a look at the video and
 # a translation. A few cents at most.
 ONE_VIDEO_AI_BUDGET = 6
-# The most AI requests each method may make for one video. The look at the
-# video brings the AI's help with MusicBrainz along: a choice between
-# releases, a better search, and a choice between what that finds.
+# How many AI requests each method makes for one video, at most, as a rule: a
+# long menu takes more from a model that takes few pictures at a time, and an
+# answer that can't be read is asked for again. (What a run may make is its
+# budget's to say, whatever they're for.) The look at the video brings the
+# AI's help with MusicBrainz along: a choice between releases, a better
+# search, and a choice between what that finds.
 AI_REQUESTS = {MENU: 1, AI_LOOK: 4, TRANSLATE: 1}
 
 # Each step as the report names it.
@@ -142,6 +145,9 @@ class Options:
     include_partly: bool = True  # videos some of whose chapters are named
     include_unverified: bool = True  # short videos named only from their file
 
+    def budget(self) -> Budget:
+        return Budget(self.ai_budget if self.methods & set(AI_METHODS) else 0)
+
 
 @dataclass
 class Hints:
@@ -195,6 +201,28 @@ class Budget:
         self.remaining -= 1
         self.used += 1
         return True
+
+
+class Allowance:
+    """What the AI may still be asked for one video (ai.chat's `allowance`).
+    Every request comes out of the run's budget as it goes - each part of a
+    long menu, one the model refused, one made again for an answer that
+    couldn't be read - so the budget is the most that are ever made."""
+
+    def __init__(self, budget: Budget, note: Callable[[str], None] | None = None) -> None:
+        self._budget, self._note = budget, note
+        self.used = 0
+
+    @property
+    def left(self) -> int:
+        return self._budget.remaining
+
+    def spend(self) -> None:
+        if not self._budget.take():
+            raise ai.OutOfRequests("this run's AI requests are used up")
+        self.used += 1
+        if self._note is not None:
+            self._note(f"  (AI request {self.used}; {self.left} left for this run)")
 
 
 @dataclass
@@ -266,11 +294,14 @@ class Services:
             self._media[release_id] = musicbrainz.get_release_media(release_id, fmt=self._format)
         return self._media[release_id]
 
-    def better_queries(self, video, context, tried, found, settings):
-        return ai_musicbrainz.better_queries(video, context, tried, found, settings)
+    # What asks the AI is given `cancel` and `allowance` (_Step._asking): it sends
+    # nothing once the one is set or the other spent.
 
-    def choose_release(self, video, context, candidates, settings):
-        return ai_musicbrainz.choose_release(video, context, candidates, settings)
+    def better_queries(self, video, context, tried, found, settings, **asking):
+        return ai_musicbrainz.better_queries(video, context, tried, found, settings, **asking)
+
+    def choose_release(self, video, context, candidates, settings, **asking):
+        return ai_musicbrainz.choose_release(video, context, candidates, settings, **asking)
 
     def levels(self, video, cancel):
         return audio_levels.measured(video["path"], duration=video.get("duration"),
@@ -279,14 +310,14 @@ class Services:
     def read_menu(self, video, cancel):
         return menu_chapters.read(video, cancel=cancel)
 
-    def ask_menu(self, video, disc, settings, context, translate):
-        return menu_chapters.ask(video, disc, settings, context, translate)
+    def ask_menu(self, video, disc, settings, context, translate, **asking):
+        return menu_chapters.ask(video, disc, settings, context, translate, **asking)
 
-    def look(self, situation, settings, cancel):
-        return ai_chapters.run(situation, settings, cancel=cancel)
+    def look(self, situation, settings, **asking):
+        return ai_chapters.run(situation, settings, **asking)
 
-    def translate(self, titles, settings):
-        return ai_chapters.translate_titles(titles, settings)
+    def translate(self, titles, settings, **asking):
+        return ai_chapters.translate_titles(titles, settings, **asking)
 
 
 # --- one video ----------------------------------------------------------------------
@@ -553,7 +584,13 @@ class _Step:
         # For the report only: the detail behind what's logged.
         self.note = note or (lambda _line: None)
         self.hints = hints or Hints()
-        self.ai_used = 0
+        self.allowance = Allowance(budget, self.note)
+        # For everything that asks the AI.
+        self._asking = {"cancel": cancel, "allowance": self.allowance}
+
+    @property
+    def ai_used(self) -> int:
+        return self.allowance.used
 
     @property
     def video(self):
@@ -598,14 +635,15 @@ class _Step:
             raise Cancelled()
 
     def _ai(self) -> bool:
+        """Whether the AI can be asked now. What is asked is counted as it
+        goes (Allowance)."""
+        self._check()
         if not ai.is_configured(self.settings):
             self.log(f"AI: {ai.not_ready(self.settings)}")
             return False
-        if not self.budget.take():
+        if self.allowance.left <= 0:
             self.log("AI: this run's requests are used up")
             return False
-        self.ai_used += 1
-        self.note(f"  (AI request {self.ai_used}; {self.budget.remaining} left for this run)")
         return True
 
     def _note_ai_result(self, result) -> None:
@@ -683,6 +721,7 @@ class _Step:
         file's name or folders mention are looked at: each is a request.
         `seen` (id -> release) has the releases already looked at, and
         gains these."""
+        self._check()
         video, duration = self.video, self.video["duration"]
         try:
             releases = self.services.search_releases(query)[:RELEASES_TRIED]
@@ -759,8 +798,10 @@ class _Step:
             choice = self.services.choose_release(
                 self._ai_video(),
                 ai_chapters.situation_context(self.video, self.root),
-                candidates, self.settings,
+                candidates, self.settings, **self._asking,
             )
+        except ai.Stopped:
+            raise Cancelled() from None
         except ai.AIError as exc:
             self.log(f"MusicBrainz: the AI couldn't choose ({exc})")
             return None
@@ -787,8 +828,10 @@ class _Step:
             what, queries = self.services.better_queries(
                 self._ai_video(),
                 ai_chapters.situation_context(self.video, self.root),
-                tried, list(seen.values()), self.settings,
+                tried, list(seen.values()), self.settings, **self._asking,
             )
+        except ai.Stopped:
+            raise Cancelled() from None
         except ai.AIError as exc:
             self.log(f"MusicBrainz: the AI couldn't suggest a search ({exc})")
             return []
@@ -936,7 +979,10 @@ class _Step:
             result = self.services.ask_menu(
                 self._ai_video(), disc, self.settings,
                 ai_chapters.situation_context(self.video, self.root), self.options.translate,
+                **self._asking,
             )
+        except menu_chapters.Cancelled:
+            raise Cancelled() from None
         except ai.AIError as exc:
             self.log(f"Disc menu: the AI couldn't read it ({exc})")
             return
@@ -990,7 +1036,7 @@ class _Step:
                   + (f" and {len(situation.candidates)} quiet moments to choose starts from"
                      if situation.candidates else ""))
         try:
-            result = self.services.look(situation, self.settings, self.cancel)
+            result = self.services.look(situation, self.settings, **self._asking)
         except audio_levels.Cancelled:  # what the frame grabber raises
             raise Cancelled() from None
         except ai.AIError as exc:
@@ -1062,6 +1108,7 @@ class _Step:
             self.log("setlist.fm: the video's name doesn't say who the artist is")
             return
         for artist in artists:
+            self._check()
             try:
                 found = self.services.setlists(artist, date)
             except setlistfm.SetlistError as exc:
@@ -1111,7 +1158,10 @@ class _Step:
         if not foreign or not self._ai():
             return
         try:
-            answers = self.services.translate([title for _, title in foreign], self.settings)
+            answers = self.services.translate([title for _, title in foreign], self.settings,
+                                              **self._asking)
+        except audio_levels.Cancelled:  # as the look at the video is stopped
+            raise Cancelled() from None
         except ai.AIError as exc:
             self.log(f"Romanise: {exc}")
             return
@@ -1222,14 +1272,18 @@ def run(videos, options: Options, settings: dict, services: Services | None = No
         library_root=None, cancel: threading.Event | None = None,
         on_started: Callable[[int, int, str, str], None] | None = None,
         on_outcome: Callable[[Outcome], None] | None = None,
-        private=()) -> Budget:
+        private=(), budget: Budget | None = None) -> Budget:
     """Identify each of `videos` ((id, video) pairs) in turn, reporting as it
     goes; returns the AI budget as it was left. Setting `cancel` stops it
-    between videos, or during a long step. Videos whose ids are in
+    between videos, or during a long step: a video it was in the middle of
+    has no outcome, but what the AI was asked for it is in the budget - the
+    caller's own (`Options.budget`), to read while it runs, if it gives one.
+    Videos whose ids are in
     `private` get only local methods. `library_root` may be a function of
     a video's id, for a shelf of several libraries."""
     services = services or Services()
-    budget = Budget(options.ai_budget if set(options.methods) & set(AI_METHODS) else 0)
+    if budget is None:
+        budget = options.budget()
     videos = list(videos)
     for n, (video_id, video) in enumerate(videos):
         if cancel is not None and cancel.is_set():

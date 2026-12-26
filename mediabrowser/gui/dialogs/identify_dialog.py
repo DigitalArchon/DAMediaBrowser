@@ -136,12 +136,13 @@ class _Runner(QObject):
     finished = Signal(object)  # the budget as left
     failed = Signal(str)
 
-    def __init__(self, videos, options, settings, root, cancel, private=()) -> None:
+    def __init__(self, videos, options, settings, root, cancel, private=(),
+                 budget=None) -> None:
         super().__init__()
-        self._args = (videos, options, settings, root, cancel, frozenset(private))
+        self._args = (videos, options, settings, root, cancel, frozenset(private), budget)
 
     def work(self) -> None:
-        videos, options, settings, root, cancel, private = self._args
+        videos, options, settings, root, cancel, private, budget = self._args
         try:
             budget = autoname.run(
                 videos, options, settings,
@@ -149,7 +150,7 @@ class _Runner(QObject):
                 library_root=root, cancel=cancel,
                 on_started=lambda n, total, _vid, name: self.started_video.emit(n, total, name),
                 on_outcome=self.outcome.emit,
-                private=private,
+                private=private, budget=budget,
             )
         except Exception as exc:
             self.failed.emit(str(exc) or repr(exc))
@@ -171,7 +172,7 @@ class IdentifyDialog(QDialog):
         self._runner: _Runner | None = None
         self._cancel = threading.Event()
         self._counts = {"done": 0, "better": 0, "same": 0, "error": 0}
-        self._ai_used = 0
+        self._budget = autoname.Budget(0)
         # Opening raises no keyring prompt: with it locked, Start asks for its password
         # first when the AI is among the methods (unlock.py).
         self._ai_settings = ai.load_settings()
@@ -437,8 +438,9 @@ class IdentifyDialog(QDialog):
             return
         text += " " + self._where_it_goes(options)
         if ai_methods:
-            most = min(options.ai_budget,
-                       len(videos) * sum(autoname.AI_REQUESTS[m] for m in ai_methods))
+            # As a rule; the limit alone is a promise (autoname.AI_REQUESTS).
+            usual = len(videos) * sum(autoname.AI_REQUESTS[m] for m in ai_methods)
+            most = min(options.ai_budget, usual)
             worst = max(AI_CENTS[m] for m in ai_methods)
             model = ai.active_model(self._ai_settings)
             priced = (f"with {ai.short_model_name(model)}" if model == ai.DEFAULT_MODEL else
@@ -446,9 +448,12 @@ class IdentifyDialog(QDialog):
                       "Settings, may cost more or less)")
             where, _protection = ai.destination(
                 self._ai_settings, online=autoname.AI_LOOK in ai_methods)
-            text += (f" At most {most} AI request(s), paid for from your Nano-GPT credit - "
-                     f"under ${most * worst / 100:.2f} {priced}, usually much less. What "
-                     f"it asks the AI goes {where}.")
+            text += ((f" Usually no more than {most} AI request(s), and never more than "
+                      f"{options.ai_budget}" if usual < options.ai_budget else
+                      f" At most {most} AI request(s)")
+                     + f", paid for from your Nano-GPT credit - under ${most * worst / 100:.2f} "
+                     f"{priced}{' for those' if usual < options.ai_budget else ''}, usually "
+                     f"much less. What it asks the AI goes {where}.")
         else:
             text += " No AI: this run costs nothing."
         self.estimate.setText(text)
@@ -501,7 +506,8 @@ class IdentifyDialog(QDialog):
         self.main.begin_identify_run()
         self._cancel = threading.Event()
         self._counts = dict.fromkeys(self._counts, 0)
-        self._ai_used = 0
+        # Read as the run goes: it has what the AI was asked for a video stopped part way.
+        self._budget = options.budget()
         # The log needs the room while a run goes; the choices fold away.
         self._show_options(False)
         self.start_button.hide()
@@ -517,7 +523,7 @@ class IdentifyDialog(QDialog):
 
         self._runner = _Runner(videos, options, self._ai_settings,
                                self.main._root_of, self._cancel,
-                               private=self.main.private_ids())
+                               private=self.main.private_ids(), budget=self._budget)
         self._runner.started_video.connect(self._on_started)
         self._runner.outcome.connect(self._on_outcome)
         self._runner.finished.connect(self._on_finished)
@@ -552,7 +558,6 @@ class IdentifyDialog(QDialog):
         self.main.show_identify_progress(n, total, name)
 
     def _on_outcome(self, outcome: autoname.Outcome) -> None:
-        self._ai_used += outcome.ai_used
         if outcome.error:
             kind = "error"
         elif outcome.after.state == naming.NAMED and outcome.change is not None:
@@ -595,12 +600,12 @@ class IdentifyDialog(QDialog):
         self.main.end_identify_run(text)
 
     def _on_finished(self, budget) -> None:
-        c = self._counts
+        c, asked = self._counts, self._budget.used
         text = (
             f"{'Stopped' if self._cancel.is_set() else 'Done'}: {c['done']} identified, "
             f"{c['better']} improved, {c['same']} unchanged"
             + (f", {c['error']} failed" if c["error"] else "")
-            + (f". {self._ai_used} AI request(s) used." if self._ai_used else ". No AI used.")
+            + (f". {asked} AI request(s) used." if asked else ". No AI used.")
         )
         self._finish(text)
 

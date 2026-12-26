@@ -479,13 +479,16 @@ def parse_reply(text, video: dict, disc: DiscMenu, model: str = "") -> ai_chapte
 
 
 def ask(video: dict, disc: DiscMenu, settings: dict, context: str = "",
-        translate: bool = True, chat=ai.chat, cancel=None) -> ai_chapters.Result:
+        translate: bool = True, chat=ai.chat, cancel=None,
+        allowance=None) -> ai_chapters.Result:
     """Have the model read the menu. No web search: everything it needs is
     in the pictures. A model that takes only so many pictures in a request is
     sent the menu in as many as that needs. Once `cancel` is set (Read the
     Menu's Stop) nothing more is sent - not a request still waiting on Privacy
     Mode's attestation, nor the next part of the menu, nor the request again to
-    have an answer that isn't JSON fixed: Cancelled."""
+    have an answer that isn't JSON fixed: Cancelled. `allowance`, for a run that
+    may make only so many requests, is what each of them comes out of: a menu that
+    needs more than are left isn't begun (ai.OutOfRequests)."""
     def send(messages) -> dict:
         if cancel is not None and cancel.is_set():
             raise Cancelled("cancelled")
@@ -493,14 +496,14 @@ def ask(video: dict, disc: DiscMenu, settings: dict, context: str = "",
             reply = chat(messages, settings)
             return reply if isinstance(reply, dict) else ai.parse_json_reply(reply)
         try:
-            return ai.chat_json(messages, settings, cancel=cancel)
+            return ai.chat_json(messages, settings, cancel=cancel, allowance=allowance)
         except ai.Stopped:
             raise Cancelled("cancelled") from None
 
     limit = ai.picture_limit(settings)
     while True:
         try:
-            reply = _read_in_parts(video, disc, context, translate, limit, send)
+            reply = _read_in_parts(video, disc, context, translate, limit, send, allowance)
             break
         except ai.TooManyPictures as exc:
             # Known now, so the menu goes again in requests of that many.
@@ -510,20 +513,32 @@ def ask(video: dict, disc: DiscMenu, settings: dict, context: str = "",
     return parse_reply(reply, video, disc, model=ai.model_name(settings))
 
 
-def _read_in_parts(video, disc, context, translate, limit, send) -> dict:
+def _read_in_parts(video, disc, context, translate, limit, send, allowance=None) -> dict:
     """The model's reply to the whole menu, asked for in one request or - past
     `limit` pictures - several, put together as one."""
     batches = _batches(disc, limit)
     if len(batches) == 1:
         fits = limit is None or _pictures(disc, None) <= limit
         return send(build_messages(video, disc, context, translate, pages_too=fits))
+    if allowance is not None and len(batches) > allowance.left:
+        raise ai.OutOfRequests(
+            f"the menu takes {len(batches)} requests to a model that takes only {limit} "
+            f"picture{'s' if limit != 1 else ''} in each, and this run has {allowance.left} left")
     whole: dict = {"show": None, "buttons": [], "others": [], "notes": ""}
     notes = []
     for i, numbers in enumerate(batches):
         last = i == len(batches) - 1
-        reply = send(build_messages(
-            video, disc, context, translate, numbers, pages_too=limit > 1,
-            read=whole if last else None))
+        try:
+            reply = send(build_messages(
+                video, disc, context, translate, numbers, pages_too=limit > 1,
+                read=whole if last else None))
+        except ai.OutOfRequests:
+            # One had to be asked for again. What has been read is the menu's own words,
+            # and paid for.
+            if not whole["buttons"]:
+                raise
+            notes.append("This run's AI requests ran out before all of the menu was read.")
+            break
         for entry in reply.get("buttons") or []:
             number = ai_chapters._seconds(entry.get("button")) if isinstance(entry, dict) else None
             # Only what it was shown: a button it wasn't is another request's to read.

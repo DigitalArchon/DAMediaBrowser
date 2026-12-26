@@ -488,7 +488,9 @@ Some models take only so many pictures in a request. When one says so, a long
 disc menu is read in several requests, and Detect Chapters' frames go several
 to a picture; the app remembers it until it is closed. A model that refuses
 one of the settings a request is sent with is asked once more without them,
-and if Nano-GPT no longer lists the model, the error says that.
+and if Nano-GPT no longer lists the model, the error says that. Anything asked
+again goes by Settings as they are by then: with the AI switched off meanwhile,
+or Privacy Mode on, it doesn't go.
 
 **List Models** in Settings → AI shows only models that can look at
 pictures, which everything here needs, with `anthropic/claude-sonnet-5`
@@ -652,8 +654,10 @@ choose which methods it may use:
 and whether the AI is **only a last resort** (free methods first, AI for
 what they couldn't name) or **most accurate first** (a Blu-ray's menu
 before MusicBrainz), how many AI requests the run may make at most, and
-whether to **leave out names the AI marks as guesses**. It shows what the
-run could cost before it starts; with no AI methods ticked, nothing.
+whether to **leave out names the AI marks as guesses**. Every request sent
+counts, each part of a long menu and one asked again included; a menu that
+needs more than are left isn't begun. It shows what the run could cost before
+it starts; with no AI methods ticked, nothing.
 
 It holds itself to a stricter standard than any method does with you
 watching: it only fills in what's missing — a chapter that already has a

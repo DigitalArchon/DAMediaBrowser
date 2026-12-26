@@ -599,14 +599,15 @@ def parse_reply(text, situation: Situation, frames_sent: int = 0,
 FRAMES_PROGRESS = 80
 
 
-def _ask(chat, messages, settings, cancel=None, **kwargs):
+def _ask(chat, messages, settings, cancel=None, allowance=None, **kwargs):
     """The real chat is asked for JSON with one retry (ai.chat_json), and sends
     nothing once `cancel` is set (ai.Stopped, raised here as the frames' Cancelled,
-    as a Stop before the frames are taken is); a stand-in's text is passed on as
-    it is."""
+    as a Stop before the frames are taken is) or `allowance` is spent
+    (ai.OutOfRequests); a stand-in's text is passed on as it is."""
     if chat is ai.chat:
         try:
-            return ai.chat_json(messages, settings, cancel=cancel, **kwargs)
+            return ai.chat_json(messages, settings, cancel=cancel, allowance=allowance,
+                                **kwargs)
         except ai.Stopped:
             raise frames.Cancelled("cancelled") from None
     return chat(messages, settings, **kwargs)
@@ -618,7 +619,7 @@ def _unless_stopped(cancel) -> None:
 
 
 def run(situation: Situation, settings: dict, progress_cb=None, cancel=None,
-        grab=frames.cached_grab_many, chat=ai.chat) -> Result:
+        grab=frames.cached_grab_many, chat=ai.chat, allowance=None) -> Result:
     """Grab the frames, ask, and read the answer. `grab` and `chat` are
     frames.cached_grab_many and ai.chat unless a test says otherwise."""
     plan = frame_plan(situation)
@@ -636,7 +637,7 @@ def run(situation: Situation, settings: dict, progress_cb=None, cancel=None,
         while True:
             messages = build_messages(situation, grabbed, limit, cancel)
             try:
-                return _ask(chat, messages, settings, cancel, online=online)
+                return _ask(chat, messages, settings, cancel, allowance, online=online)
             except ai.TooManyPictures as exc:
                 # Known now, so the frames go again on that many pictures.
                 _unless_stopped(cancel)
@@ -683,8 +684,8 @@ TRANSLATE_PROMPT = (
 )
 
 
-def translate_titles(titles: list[str], settings: dict,
-                     chat=ai.chat) -> list[tuple[str, str | None]]:
+def translate_titles(titles: list[str], settings: dict, chat=ai.chat, cancel=None,
+                     allowance=None) -> list[tuple[str, str | None]]:
     """(english, original_or_None) for each title, in order. A title the
     model didn't answer for comes back unchanged."""
     if not titles:
@@ -698,7 +699,7 @@ def translate_titles(titles: list[str], settings: dict,
                         "English-language releases. Reply with JSON only."},
             {"role": "user", "content": f"{TRANSLATE_PROMPT}\n\n{listing}"},
         ],
-        settings, max_tokens=4096,
+        settings, cancel, allowance, max_tokens=4096,
     )
     reply = text if isinstance(text, dict) else ai.parse_json_reply(text)
     answered: dict[int, tuple[str, str | None]] = {}

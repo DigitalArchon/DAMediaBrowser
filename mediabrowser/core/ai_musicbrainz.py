@@ -84,13 +84,15 @@ def describe_release(release: dict) -> str:
     return f"“{release.get('title')}” by {release.get('artist') or 'unknown'}{year}{count}"
 
 
-def _ask(chat, messages, settings, **kwargs) -> dict:
-    """The real chat is asked for JSON with one retry (ai.chat_json); a
-    stand-in's text is parsed as it is. A web search this Nano-GPT account
-    doesn't allow is made with LinkUp, which it does."""
+def _ask(chat, messages, settings, cancel=None, allowance=None, **kwargs) -> dict:
+    """The real chat is asked for JSON with one retry (ai.chat_json), and
+    sends nothing once `cancel` is set (ai.Stopped) or `allowance` is spent
+    (ai.OutOfRequests); a stand-in's text is parsed as it is. A web search
+    this Nano-GPT account doesn't allow is made with LinkUp, which it does."""
     def once(settings):
         if chat is ai.chat:
-            return ai.chat_json(messages, settings, **kwargs)
+            return ai.chat_json(messages, settings, cancel=cancel, allowance=allowance,
+                                **kwargs)
         reply = chat(messages, settings, **kwargs)
         return reply if isinstance(reply, dict) else ai.parse_json_reply(reply)
 
@@ -118,7 +120,8 @@ QUERIES_PROMPT = (
 
 
 def better_queries(video: dict, context: str, tried: list[str], found: list[dict],
-                   settings: dict, chat=ai.chat) -> tuple[str, list[str]]:
+                   settings: dict, chat=ai.chat, cancel=None,
+                   allowance=None) -> tuple[str, list[str]]:
     """What the video is, in a line, and up to MAX_QUERIES searches to
     make for it - none of them one already `tried`."""
     lines = [_describe_video(video, context), ""]
@@ -132,7 +135,7 @@ def better_queries(video: dict, context: str, tried: list[str], found: list[dict
     lines += ["", QUERIES_PROMPT.format(most=MAX_QUERIES)]
     reply = _ask(chat, [{"role": "system", "content": SYSTEM_PROMPT},
                         {"role": "user", "content": "\n".join(lines)}],
-                 settings, online=True, max_tokens=2048)
+                 settings, cancel, allowance, online=True, max_tokens=2048)
     seen = {q.strip().casefold() for q in tried}
     queries = []
     for query in reply.get("queries") or []:
@@ -177,7 +180,7 @@ def _describe_candidate(n: int, candidate: Candidate, duration: float) -> str:
 
 
 def choose_release(video: dict, context: str, candidates: list[Candidate], settings: dict,
-                   chat=ai.chat) -> Choice:
+                   chat=ai.chat, cancel=None, allowance=None) -> Choice:
     """Which of `candidates` is this video, if any."""
     if not candidates:
         return Choice(None, "low", "")
@@ -187,7 +190,7 @@ def choose_release(video: dict, context: str, candidates: list[Candidate], setti
     lines += ["", CHOOSE_PROMPT]
     reply = _ask(chat, [{"role": "system", "content": SYSTEM_PROMPT},
                         {"role": "user", "content": "\n".join(lines)}],
-                 settings, max_tokens=1024)
+                 settings, cancel, allowance, max_tokens=1024)
     reason = reply.get("reason") if isinstance(reply.get("reason"), str) else ""
     confidence = reply.get("confidence")
     confidence = confidence if confidence in CONFIDENCES else "low"

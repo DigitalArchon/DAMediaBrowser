@@ -12,6 +12,7 @@ import json
 import os
 import re
 import stat
+import threading
 from contextlib import contextmanager
 
 import pytest
@@ -831,6 +832,44 @@ class TestItOnlyEverTightens:
             with pytest.raises(ai.NotConfigured, match="Settings → Privacy"):
                 ai.chat([], settings)
         assert endpoint == []
+
+    @pytest.mark.parametrize("model", [SEALED_MODEL, TEE_MODEL])
+    def test_nor_does_one_whose_enclave_was_being_attested(self, model):
+        """The attestation takes seconds: what is switched off meanwhile is off for it."""
+        server, fake = FakeNanoGpt(), FakeSealed()
+        settings = private_settings(model=model, server=server, sealed_client=fake)
+        session = ai.session_of(settings)
+        ensure = session.ensure
+
+        def attested():
+            save(**{privacy.AI: False})
+            return ensure()
+
+        session.ensure = attested
+        with pytest.raises(ai.NotConfigured, match="Settings → Privacy"):
+            ai.chat([], settings)
+        assert fake.sealed == []
+
+    @pytest.mark.parametrize("stop", [True, False])
+    def test_nor_goes_again_when_the_enclaves_key_has_changed(self, stop):
+        """The sealed clients send a request once more themselves then."""
+        cancel = threading.Event()
+
+        class Rotated(FakeSealed):
+            @contextmanager
+            def request(self, model, payload):
+                self.sealed.append("not opened")
+                cancel.set() if stop else save(**{privacy.AI: False})
+                self.reattested(model, self.attest(model))
+                with super().request(model, payload) as response:
+                    yield response
+
+        fake = Rotated()
+        settings = private_settings(model=SEALED_MODEL, sealed_client=fake)
+        with pytest.raises(ai.Stopped if stop else ai.NotConfigured):
+            ai.chat([], settings, cancel=cancel)
+        assert fake.sealed == ["not opened"]
+        assert fake.reattested == ai.session_of(settings)._reattested, "as it was"
 
     def test_the_web_search_switched_off_since_isnt_made(self, endpoint):
         settings = ai.settings_from({privacy.AI: True, privacy.WEB_SEARCH: True,

@@ -108,9 +108,63 @@ def grab(video: dict, seconds: float, width: int = FRAME_WIDTH, position=None) -
     return stdout
 
 
+def _shape(jpeg: bytes) -> tuple[int, int, bytes] | None:
+    """A JPEG's width, its height, and all its frame header says of it - those and how
+    its colour is kept; None if it has none."""
+    at = 2
+    while at + 4 <= len(jpeg) and jpeg[at] == 0xFF:
+        marker, length = jpeg[at + 1], int.from_bytes(jpeg[at + 2:at + 4], "big")
+        if marker == 0xDA:
+            break
+        # SOF0-SOF15, less the tables and the arithmetic coder's in among them.
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            header = jpeg[at + 4:at + 2 + length]
+            if len(header) < 6:
+                break
+            return (int.from_bytes(header[3:5], "big"), int.from_bytes(header[1:3], "big"),
+                    header)
+        at += 2 + length
+    return None
+
+
+def _alike(pictures: list[bytes]) -> list[bytes] | None:
+    """Pictures that are all one size and kind, each whole in the middle of a black
+    ground where it wasn't; None if one can't be read."""
+    shapes = [_shape(picture) for picture in pictures]
+    if None in shapes:
+        return None
+    if len({header for _width, _height, header in shapes}) == 1:
+        return pictures
+    # Even, as the encoder's halved colour wants them.
+    width = max(shape[0] for shape in shapes) + 1 & ~1
+    height = max(shape[1] for shape in shapes) + 1 & ~1
+
+    def fitted(picture: bytes) -> bytes | None:
+        returncode, stdout = run_ffmpeg(
+            [
+                "ffmpeg", "-v", "error",
+                "-f", "image2pipe", "-c:v", "mjpeg", "-i", "-", "-frames:v", "1",
+                "-vf", f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=yuvj420p",
+                "-q:v", "2", "-f", "image2pipe", "-c:v", "mjpeg", "-",
+            ],
+            lambda pipe, stop: pipe.write(picture),
+        )
+        return stdout if returncode == 0 and stdout.startswith(b"\xff\xd8") else None
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        made = list(pool.map(fitted, pictures))
+    return None if None in made else made
+
+
 def sheet(pictures: list[bytes], columns: int) -> bytes | None:
     """Several frames of one video as one JPEG: a grid, `columns` wide, read left to
-    right and then down, each frame at its own size. None if it couldn't be made."""
+    right and then down, each frame at its own size. None if it couldn't be made with
+    every one of them on it."""
+    # A frame unlike the one before - a video whose picture changes size part way - has
+    # ffmpeg begin the grid again, and lose the ones already on it.
+    pictures = _alike(pictures)
+    if pictures is None:
+        return None
     rows = -(-len(pictures) // columns)
     returncode, stdout = run_ffmpeg(
         [
@@ -255,8 +309,10 @@ def _remember(key: tuple, data: bytes | None) -> None:
 
 
 def _key(video: dict, seconds: float, width: int):
-    title = video.get("playlist") if video.get("type") == "bluray" else video.get("title_idx")
-    return (video["path"], title, round(seconds, 2), width)
+    kind = video.get("type")
+    title = video.get("playlist") if kind == "bluray" else video.get("title_idx")
+    # The kind too: a Blu-ray and a DVD can be in one folder.
+    return (video["path"], kind, title, round(seconds, 2), width)
 
 
 def cached_grab_many(video: dict, times, progress_cb=None, cancel=None,

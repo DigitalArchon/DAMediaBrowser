@@ -91,8 +91,12 @@ class TestTheChoices:
         d = dialog(library)
         d.method_checks[autoname.AI_LOOK].setChecked(True)
         d.budget.setValue(10)
-        assert ("At most 8 AI request(s), paid for from your Nano-GPT credit - under $0.48 "
-                "with claude-sonnet-5") in d.estimate.text()
+        assert ("Usually no more than 8 AI request(s), and never more than 10, paid for from "
+                "your Nano-GPT credit - under $0.48 with claude-sonnet-5 for those"
+                ) in d.estimate.text()
+        d.budget.setValue(5)
+        assert ("At most 5 AI request(s), paid for from your Nano-GPT credit - under $0.30 "
+                "with claude-sonnet-5, usually") in d.estimate.text()
         d.include_partly.setChecked(False)
         assert d.estimate.text().startswith("1 video(s) to identify")
 

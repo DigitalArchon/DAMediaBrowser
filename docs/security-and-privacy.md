@@ -242,7 +242,8 @@ or a `-TEE` model on Chutes (only with Strict off: it is always partial). With A
 or another service as the provider, Privacy Mode has no model to use, and sends nothing. An operation's privacy is fixed when it starts — a Detect
 Chapters window opened, an Identify Library run — and only ever tightens: switch Privacy
 Mode on, or the AI off, and a run already going sends nothing more to the ordinary
-model. There is no web search in Privacy Mode, and if the private model cannot be used,
+model. Settings, and Stop, are looked at again as each request goes: after an enclave's
+attestation, and before one that was refused is asked again. There is no web search in Privacy Mode, and if the private model cannot be used,
 nothing is sent: it never falls back to the ordinary one.
 
 ### Tinfoil (preliminary)
