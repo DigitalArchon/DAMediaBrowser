@@ -89,8 +89,8 @@ That rests on every file the build downloads still being there, each checked
 against the sha256 it pins: the wheels on PyPI, Debian's libraries, tagged
 releases of the AppImage tools - and the Python it is built on, from
 python-appimage, whose builds are replaced when CPython's next patch release
-comes out. So each release has that Python attached beside the AppImage, and
-the build fetches it from there once python-appimage no longer has it. Tags up
+comes out. So that Python is kept on this project's v1.0.0rc1 release, and the
+build fetches it from there once python-appimage no longer has it. Tags up
 to v0.27.1 name python-appimage's address alone: they rebuild only while it
 still has their Python.
 
@@ -1243,7 +1243,7 @@ builds before: that nothing inside needs a newer glibc than the floor, and
 that Qt's xcb plugin can resolve every library it loads.
 
 The build is reproducible. Every download is pinned by sha256 - the Python
-base (from python-appimage, or the release of the tag being built; see
+base (from python-appimage, or this project's v1.0.0rc1 release; see
 below), the PySide6 and shiboken6 wheels (`requirements.txt`, installed with
 `--require-hashes`), the setuptools that builds the app's package
 (`build-requirements.txt`), the Debian libraries, and tagged releases of
