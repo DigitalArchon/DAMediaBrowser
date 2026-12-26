@@ -5,6 +5,7 @@ with no display, and in CI. Set before PySide6 is imported anywhere.
 """
 
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -209,6 +210,26 @@ def app():
 
     existing = QApplication.instance()
     yield existing or build_app(["mediabrowser"])
+
+
+@pytest.fixture(autouse=True)
+def _windows_go_with_their_test():
+    """A window or dialog a test made and left - with no parent, as the app never makes
+    one - goes as the test ends. Left to Python's garbage collector it went in the middle
+    of some later test, whenever a collection fell due, and Qt crashed on what remained
+    of its style's animations (QCommonStylePrivate::removeAnimation, Dec 2026)."""
+    yield
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    running = widgets.QApplication.instance() if widgets else None
+    if running is None:
+        return
+    from PySide6.QtCore import QEvent
+
+    for left in running.topLevelWidgets():
+        if left.parent() is None:
+            left.hide()
+            left.deleteLater()
+    running.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 @pytest.fixture
