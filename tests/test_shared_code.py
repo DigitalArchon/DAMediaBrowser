@@ -19,7 +19,8 @@ is made in the canonical copy first, then carried here.
   file names and windows (SEALED_HOOKS, TEE_HOOKS, every difference listed).
 
 - services.py, levels.py, chutes_e2ee.py, chutes.py, tinfoil_direct.py and anthropic.py
-  (the providers' shared core, Nov 16 2026) are DA Assistant's (assistant/), line for line
+  (the providers' shared core, Nov 16 2026), and tee_price.py (Dec 26 2026), which puts
+  back what nano-gpt takes out of a TEE/ reply, are DA Assistant's (assistant/), line for line
   but their docstrings and imports, the transport (netguard's Session for DA Assistant's
   requests session, its RequestError for requests' exceptions), and the hooks DA
   Assistant names for a copier: its streams.read_lines is netguard.lines_of here, its
@@ -183,11 +184,29 @@ TEE_HOOKS = (
     ("            # netguard's refusals among them: a proxy set in Settings that cannot be used.",
      "            # netguard's refusals among them: an environment's proxy that cannot be used."),
     ("hashed by llm.py as they were read", "hashed by ai.py as they were read"),
+    # A line past this app's 100 columns.
+    ("where it was read. SIGNED: signed by it, the bytes",
+     "where it was read. SIGNED:\n        signed by it, the bytes"),
+    # What only DA Assistant's conversations need, which share what their enclaves proved
+    # and ask for it ahead of a message (its KeptAttestations and attest_ahead): an
+    # operation here has one session, from its start to its end.
+    ("this, as the end-to-end encrypted one is within sealed.MAX_AGE_SECONDS. Both are counted\n"
+     "# from when it was attested, whichever conversation that was for (KeptAttestations).\n",
+     "this, as the end-to-end encrypted one is within sealed.MAX_AGE_SECONDS.\n"),
+    ("# How soon a model whose attestation ahead of a message did not hold is asked again ahead\n"
+     "# of one, as the user types (PrivacySession.attest_ahead). Send asks at once.\n"
+     "AHEAD_AGAIN_SECONDS = 30\n", ""),
+    ('TCB_UNCHECKED = "Intel TCB unchecked"\n'
+     "# What an attestation lacks because a service was out of reach just then, and might not\n"
+     "# the next time it is made: one that lacks any of it serves the conversation it was made\n"
+     "# for, and is not handed on to another (PrivacySession._attest_tee).\n"
+     "UNCHECKED_FOR_NOW = frozenset({TCB_UNCHECKED, GPUS_UNVERIFIED, NVIDIA_UNCHECKED,\n"
+     "                               GATEWAY_UNCHECKED})\n", ""),
 )
 # The providers' shared core: DA Assistant's words for its transport, and this app's.
 CORE_TRANSPORT = ASSISTANT_TRANSPORT + (("netguard.session()", "netguard.Session()"),)
 SHARED_CORE = ("services.py", "levels.py", "chutes_e2ee.py", "chutes.py", "tinfoil_direct.py",
-               "anthropic.py")
+               "anthropic.py", "tee_price.py")
 # What this app's copies have where DA Assistant's name a module of its own that this app
 # has under another name, or not at all.
 CORE_HOOKS = {
@@ -363,6 +382,19 @@ def test_the_providers_shared_core_is_da_assistants_copy(name):
     same(comparable(read(HERE / name)),
          comparable(assistants(name), CORE_TRANSPORT, CORE_HOOKS.get(name, ())),
          name, "DA Assistant")
+
+
+@pytest.mark.skipif(not ASSISTANT.is_dir(), reason="DA Assistant's repository isn't beside this one")
+def test_the_two_reports_are_asked_for_at_once_as_da_assistant_does():
+    """_alongside, which the TEE part calls, is in the session's part of both files."""
+    def its(text):
+        found = [ast.get_source_segment(text, node) for node in ast.parse(text).body
+                 if isinstance(node, ast.FunctionDef) and node.name == "_alongside"]
+        assert len(found) == 1
+        return found[0].splitlines()
+
+    same(its(read(HERE / "private_ai.py")), its(assistants("privacy.py")),
+         "private_ai.py's _alongside", "DA Assistant")
 
 
 @pytest.mark.parametrize("name", SHARED_CORE)

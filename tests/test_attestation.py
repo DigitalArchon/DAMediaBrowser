@@ -21,12 +21,13 @@ import hashlib
 import json
 import os
 import struct
+import threading
 import time
 import unittest
 from datetime import UTC, datetime
 from unittest import mock
 
-from mediabrowser.core import dcap, netguard, nras, sealed
+from mediabrowser.core import dcap, netguard, nras, sealed, tee_price
 from mediabrowser.core import private_ai as privacy
 from mediabrowser.core.ethsig import (
     address_of,
@@ -169,7 +170,8 @@ class FakeNanoGpt:
 
     From DA Assistant's tests (Nov 2026). This app's chat endpoint is netguard's
     transport, which tests/test_private_ai.py fakes with `stream()` and the headers
-    `receipt_id` and `route` name (its tee_stream fixture)."""
+    `receipt_id` and `route` name (its tee_stream fixture), and `says`: how nano-gpt says
+    it passed the reply on, if at all. `usage`: what a last event says the reply took."""
 
     def __init__(self, nonce_bound=True, gpu=True, evidence=True, signer=KEY,
                  attestation_status=200, signature_status=200, reply="Hello there",
@@ -203,18 +205,34 @@ class FakeNanoGpt:
         self.record_status, self.record_length = record_status, record_length
         self.records_asked = []
         self.served_at = served_at
-        self._keyset = None
+        self._keyset, self._making_keyset = None, threading.Lock()
+        self.says = None
+        self.usage = None
         self.gets = []
         self.posts = []
         self.lookups = []           # the headers of each lookup of a reply's record
 
     def lines(self):
         lines = sse_lines(self.reply)
+        if self.usage:
+            lines.insert(-1, b"data: " + json.dumps(
+                {"id": "chatcmpl-42", "choices": [], "usage": self.usage},
+                separators=(",", ":")).encode())
         return lines[:-1] if self.cut else lines
 
     def stream(self):
         """The bytes the chat endpoint's stream carries."""
         return stream_bytes(self.lines()) + self.tail
+
+    def price_taken_out(self):
+        """As nano-gpt is live since Dec 2026: the reply was signed with the price
+        RedPill charged in it, and nano-gpt took that out and says it changed it."""
+        self.usage = {"prompt_tokens": 19, "completion_tokens": 38}
+        came = self.stream()
+        self.signed_bytes = came.replace(b":38}", b':38,"cost":0.0001938}')
+        assert self.signed_bytes != came
+        self.says = "sanitized"
+        return came
 
     @property
     def keyset(self):
@@ -222,20 +240,24 @@ class FakeNanoGpt:
         it - or None."""
         if self.tied is None:
             return None
-        if self._keyset is None:
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-            self.gateway = Ed25519PrivateKey.generate()
-            public = self.gateway.public_key().public_bytes_raw().hex()
-            self._keyset = {
-                "subject": None, "not_after": self.not_after,
-                "receipt_signing_keys": [{"key_id": "dstack-kms-receipt-ed25519-v1",
-                                          "algo": "ed25519", "public_key": public}],
-                "e2ee_public_keys": [{"key_id": "dstack-kms-e2ee-v1",
-                                      "algo": "secp256k1-aes-256-gcm-hkdf-sha256",
-                                      "public_key": e2ee_public_key(
-                                          KEY if self.tied != "none" else 7)}],
-                "tls_public_keys": []}
-        return self._keyset
+        with self._making_keyset:       # both reports are asked for at once
+            if self._keyset is None:
+                self._keyset = self._make_keyset()
+            return self._keyset
+
+    def _make_keyset(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self.gateway = Ed25519PrivateKey.generate()
+        public = self.gateway.public_key().public_bytes_raw().hex()
+        return {
+            "subject": None, "not_after": self.not_after,
+            "receipt_signing_keys": [{"key_id": "dstack-kms-receipt-ed25519-v1",
+                                      "algo": "ed25519", "public_key": public}],
+            "e2ee_public_keys": [{"key_id": "dstack-kms-e2ee-v1",
+                                  "algo": "secp256k1-aes-256-gcm-hkdf-sha256",
+                                  "public_key": e2ee_public_key(
+                                      KEY if self.tied != "none" else 7)}],
+            "tls_public_keys": []}
 
     def report(self, nonce):
         """The quote's report data: the signing address, zero padding and `nonce`, or
@@ -1539,17 +1561,23 @@ class AttestationShapesAndOutages(unittest.TestCase):
         clock = [1000.0]
 
         class Slow(FakeNanoGpt):
-            def get(this, url, *args, **kwargs):
-                answer = super().get(url, *args, **kwargs)
-                clock[0] += 100
-                return answer
+            def get(this, url, params=None, **kwargs):
+                answer = super().get(url, params=params, **kwargs)
+                if params.get("report") == "aci":
+                    return answer           # at once, beside the model's own
+                clock[0] += 100             # each answer takes 100 seconds
+                return (answer if len(this.plain_reports()) > 1 else
+                        FakeResponse(504, {"error": "took too long to respond"}))
 
         server = Slow(aci="400")
         client = server.tee_client(API_URL, "k", TEXT)
         with mock.patch.object(privacy.time, "monotonic", lambda: clock[0]), \
                 self.assertRaisesRegex(PrivacyError, "was not done within 3 minutes"):
             client.attest()
-        self.assertEqual([report["timeout"] for report in server.reports], [90, 80])
+        # The model's report was given its 90 seconds, and asked for once more what was
+        # left of the three minutes; Intel's check was never begun.
+        self.assertEqual([report["timeout"] for report in server.plain_reports()],
+                         [90, 80])
         self.assertIsNone(client._deadline)
         self.assertEqual(client._left(), privacy.TIMEOUT_SECONDS)
 
@@ -1882,14 +1910,55 @@ class GatewaysOwnReport(unittest.TestCase):
         SealedLore's rule attested it through the gateway: Chutes answers it first, and
         none of its instances would have been attested. Refused, as before, as a 429 is:
         on the provider's side."""
-        server = ShapedNanoGpt(lambda nonce: (429, {"error": "Rate limit exceeded"}),
-                               aci="bound")
+        asked = threading.Event()
+
+        class Limited(ShapedNanoGpt):
+            def get(self, url, params=None, *args, **kwargs):
+                answer = super().get(url, params, *args, **kwargs)
+                if (params or {}).get("report") == "aci":
+                    asked.set()
+                return answer
+
+        def limited(nonce):
+            self.assertTrue(asked.wait(20), "the gateway's report was had, and good")
+            return 429, {"error": "Rate limit exceeded"}
+
+        server = Limited(limited, aci="bound")
         with self.assertRaisesRegex(PrivacyError, "HTTP 429: Rate limit exceeded.*"
                                                   "provider's side.*tried again"):
             server.tee_client(API_URL, "k", "TEE/glm-5.2").attest()
-        self.assertEqual(len([r for r in server.reports
-                              if r["params"].get("report") == "aci"]), 1,
-                         "the gateway's report was had, and good")
+
+    def test_the_two_reports_are_asked_for_at_once(self):
+        """One after the other, a model was waited for twice (until Dec 2026): each here
+        answers only once the other has been asked for."""
+        both = threading.Barrier(2, timeout=20)
+
+        class Meeting(FakeNanoGpt):
+            def asked(self, *args, **kwargs):
+                super().asked(*args, **kwargs)
+                both.wait()
+
+        server = Meeting(aci="bound", tied="e2ee")
+        server.tee_client(API_URL, "k", TEXT).attest()
+        self.assertEqual(len(server.reports), 2)
+        nonces = {report["params"]["nonce"] for report in server.reports}
+        self.assertEqual(len(nonces), 2, "each has a nonce of its own")
+
+    def test_a_gateways_report_that_never_comes_is_given_up_in_time(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        class Stuck(FakeNanoGpt):
+            def gateway_report(self, nonce):
+                release.wait(30)
+                return super().gateway_report(nonce)
+
+        client = Stuck(aci="bound").tee_client(API_URL, "k", TEXT)
+        with mock.patch.object(privacy, "ATTEMPT_SECONDS", 0.5):
+            started = time.monotonic()
+            with self.assertRaisesRegex(PrivacyError, "was given up"):
+                client.attest()
+        self.assertLess(time.monotonic() - started, 10)
 
     def test_the_gateway_stands_in_for_nothing_else(self):
         """Only a relayed report or a 504 asked again: a 400, a 502 or 503, a body
@@ -2289,6 +2358,63 @@ class Receipts(unittest.TestCase):
         self.assertEqual(self.check(client, server,
                                     body_hash=stream_hash(b"data: [DONE]\n\n"))[0],
                          privacy.FAILED)
+
+    def priced(self, **server):
+        """A client, its server, and the reply as nano-gpt passes it on: signed with the
+        price RedPill charged, which came out of it on the way."""
+        client, server = self.client(**server)
+        return client, server, server.price_taken_out()
+
+    def carried(self, data):
+        kept = tee_price.Carried()
+        kept.update(data)
+        return {"body_hash": "sha256:" + kept.hexdigest(), "carried": kept}
+
+    def test_a_reply_whose_price_nano_gpt_took_out_is_verified_with_it_put_back(self):
+        """All it changes in a reply RedPill serves (DA Assistant, live, Dec 26 2026).
+        Each honest one read "check failed"."""
+        client, server, came = self.priced()
+        for altered in (True, False):               # the hash is proof, whatever it says
+            state, detail = self.check(client, server, altered=altered,
+                                       receipt_id="rcpt-1", **self.carried(came))
+            self.assertEqual(state, privacy.VERIFIED, detail)
+            self.assertIn("once what RedPill charged for it ($0.0001938), which nano-gpt "
+                          "takes out, is put back; RedPill's receipt for it holds", detail)
+        # And a signature by another key is no better for it.
+        client, server, came = self.priced(signer=KEY + 1)
+        self.assertEqual(self.check(client, server, altered=True, **self.carried(came))[0],
+                         privacy.FAILED)
+
+    def test_one_changed_in_any_other_way_fails_whether_nano_gpt_owns_up_or_not(self):
+        client, server, came = self.priced()
+        other = came.replace(b"Hello", b"Hallo")
+        self.assertNotEqual(other, came)
+        state, detail = self.check(client, server, altered=True, **self.carried(other))
+        self.assertEqual(state, privacy.FAILED)
+        self.assertIn("more than the price it takes out was changed", detail)
+        self.assertEqual(self.check(client, server, **self.carried(other))[0],
+                         privacy.FAILED)
+
+    def test_where_the_price_cannot_be_told_an_owned_up_change_is_not_compared(self):
+        client, server = self.client()
+        other = stream_hash(b"data: [DONE]\n\n")
+        state, detail = self.check(client, server, body_hash=other, altered=True,
+                                   receipt_id="rcpt-1")
+        self.assertEqual(state, privacy.SIGNED, detail)
+        self.assertIn("RedPill's receipt for it holds", detail)
+        self.assertIn("nano-gpt says it changed the reply after that was signed", detail)
+        # Bytes that match are verified, whatever it says of them.
+        self.assertEqual(self.check(client, server, altered=True)[0], privacy.VERIFIED)
+        # And owning up to a change excuses nothing else.
+        client, server = self.client(signer=KEY + 1)
+        self.assertEqual(self.check(client, server, body_hash=other, altered=True)[0],
+                         privacy.FAILED)
+
+    def test_only_its_own_word_for_it_counts(self):
+        for value, said in (("sanitized", True), (" Sanitized", True), ("exact", False),
+                            ("", False), ("other", False)):
+            self.assertIs(privacy.says_altered({privacy.ALTERED_HEADER: value}), said, value)
+        self.assertIs(privacy.says_altered({}), False)
 
     def test_a_model_whose_streams_nano_gpt_rebuilds_is_checked_by_signature_alone(self):
         for model in ("TEE/gemma-4-31b-it", "tee/gemma-4-31b-it",      # however written

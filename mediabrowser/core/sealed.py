@@ -41,7 +41,8 @@ The attestation is redone before a request once it is five minutes old (the prox
 figure: laptop sleep, a key rotated underneath us), counted on a clock that runs on
 while the machine sleeps (dcap.since_boot), or sooner once the deadline the attestation
 itself names has passed (Tinfoil's V3 freshness, Verified.expires_at: tinfoil_direct.py),
-and once more when the enclave says the key has changed.
+and once more when the enclave says the key has changed. What it proved is held in a
+Proof, which DA Assistant's private conversations share; here each operation has its own.
 
 This relay path attests with tinfoil 0.15's bundle, which nano-gpt's relay serves, and
 seals with X25519; Tinfoil's own API (tinfoil_direct.py) attests with Tinfoil's V3 format,
@@ -55,8 +56,9 @@ import os
 import re
 import secrets
 import threading
+import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
@@ -211,6 +213,9 @@ class Verified:
     # When the attestation stops vouching for the key, where it says (Tinfoil V3's
     # freshness deadline, an aware datetime): reused no later, however recent.
     expires_at: object = None
+    # When it was made, on the wall clock, for the window to say (Attestation.checked_at):
+    # it may be used by several conversations since.
+    checked_at: float = field(default_factory=time.time, compare=False)
 
 
 def client_folders():
@@ -412,6 +417,18 @@ def attestation_for(model, verified, service=""):
                        service=service, sealing=verified.sealing)
 
 
+class Proof:
+    """What the newest attestation of the enclave behind one address proved, and when: what
+    the Enclaves of several conversations may share (Enclave.share). Nothing of any
+    conversation is in it - its cache secret stays in its own Enclave. `lock` is held by
+    whoever is attesting, for as long as that takes."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.verified = None
+        self.at = 0.0
+
+
 class Enclave:
     """The attested enclave one operation seals to. Thread-safe."""
 
@@ -425,32 +442,43 @@ class Enclave:
         # The time of day, for a deadline the attestation itself names
         # (Verified.expires_at).
         self._wall = wall or (lambda: datetime.now(timezone.utc))
-        self._lock = threading.Lock()
-        self._verified = None
-        self._at = 0.0
+        # This conversation's own, until it is given one to share.
+        self.proof = Proof()
+
+    def share(self, proof):
+        """Go by `proof` from here on, attested by other conversations too: one of the
+        same address (`relay`), so the same enclave attested the same way. Before the
+        first request."""
+        self.proof = proof
+
+    def fresh(self):
+        """Whether the proof there is would be used again now: not aged, nor past the
+        deadline it names. Waits for nothing."""
+        proof = self.proof
+        verified = proof.verified
+        if verified is None or not 0 <= self._clock() - proof.at < MAX_AGE_SECONDS:
+            return False
+        expires = getattr(verified, "expires_at", None)
+        return expires is None or self._wall() < expires
 
     def current(self):
         """The attested key, attesting first if there is none or it has aged. Another
         request's attestation under way is waited for VERIFY_SECONDS at most, and a
         little more."""
-        if not self._lock.acquire(timeout=WAIT_BEHIND_SECONDS):
+        proof = self.proof
+        if not proof.lock.acquire(timeout=WAIT_BEHIND_SECONDS):
             raise PrivacyError("the private model's enclave is still being attested for "
                                "another request; nothing was sent")
         try:
-            return self._current()
+            return self._current(proof)
         finally:
-            self._lock.release()
+            proof.lock.release()
 
-    def _current(self):
-        fresh = (self._verified is not None
-                 and 0 <= self._clock() - self._at < MAX_AGE_SECONDS)
-        expires = getattr(self._verified, "expires_at", None)
-        if fresh and expires is not None:
-            fresh = self._wall() < expires
-        if not fresh:
-            self._verified = None
+    def _current(self, proof):
+        if not self.fresh():
+            proof.verified = None
             try:
-                self._verified = self._verifier(self.relay, self.cache_secret)
+                verified = self._verifier(self.relay, self.cache_secret)
             except PrivacyError:
                 raise
             except Exception as e:  # the SDK's own errors
@@ -461,14 +489,22 @@ class Enclave:
                     f"{unsealed_words(e, 500)}"
                     + (f" ({unsealed_words(refused, 500)})" if refused
                        else _proxy_hint(e))) from e
-            self._at = self._clock()
-        return self._verified
+            # The time first: fresh() reads both without the lock.
+            proof.at = self._clock()
+            proof.verified = verified
+        return proof.verified
 
     def invalidate(self, verified=None):
-        """Forget the key (it was rotated): the next request attests again."""
-        with self._lock:
-            if verified is None or self._verified is verified:
-                self._verified = None
+        """Forget the key (it was rotated): the next request attests again, whichever
+        conversation's it is."""
+        proof = self.proof
+        if not proof.lock.acquire(timeout=WAIT_BEHIND_SECONDS):
+            return                  # being attested again as it is: the key is forgotten
+        try:
+            if verified is None or proof.verified is verified:
+                proof.verified = None
+        finally:
+            proof.lock.release()
 
 
 def _sealing_transport(public_key, route=None):

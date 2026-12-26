@@ -357,7 +357,7 @@ read it. For a request that should be sealed end to end, choose a `private/` mod
 TDX quote is verified the way Intel's own Quote Verification Library does it, up to
 Intel's root, which is pinned in the app; the GPU evidence goes to NVIDIA's attestation
 service with the app's own nonce, and NVIDIA's signed verdict is checked in turn; and
-RedPill's gateway's own report is asked for beside the model's, with a nonce of its own.
+RedPill's gateway's own report is asked for at the same time, with a nonce of its own.
 Anything forged, revoked, for another nonce, from a debug machine, or Intel's
 information arriving unreadable, is refused, and nothing is sent. What could not be
 checked, or is not current, is shown in amber, and its tooltip (on Check Attestation's
@@ -402,10 +402,19 @@ nano-gpt keeps of it, signed by the attested key:
   this request was sent (so not an earlier reply handed back), and saying the machine it
   came from was verified. The receipt's time is held to this computer's clock, give or
   take five minutes, so a clock that is far out makes replies fail their check.
+  Since December 2026 nano-gpt takes one field out of every reply of a model RedPill
+  serves, after it was signed: the price RedPill charged. The app looks for that price,
+  on this computer and asking nobody, and puts it back in the bytes that came. A price
+  that gives them the signed hash proves that the field was all that was missing: the
+  hash covers every byte, and nothing but a number called `cost`, in the reply's token
+  counts, is ever put in. The mark's tooltip says when this was done.
 - *TEE, signed, text not compared*: signed by the attested key, but the bytes could not
-  be compared (nano-gpt rebuilds some models' streams; a reply cut short has no whole).
-- *⚠ TEE, check failed*: signed by another key, for other bytes, or its receipt does not
-  hold (another key, another reply, one served before this request was sent, or a model
+  be compared: nano-gpt rewrites the model's replies (`TEE/gemma-4-31b-it`), the reply
+  was cut short and has no whole, or nano-gpt said it changed the reply and the price
+  couldn't be found in the three seconds given to it. What was changed is then
+  nano-gpt's word.
+- *⚠ TEE, check failed*: signed by another key, for bytes that differ in more than that
+  price, or its receipt does not hold (another key, another reply, one served before this request was sent, or a model
   that was not verified).
 - *⚠ TEE, not verified*: no record could be read — Chutes signs none, or the check could
   not be made. A reply of a model attested through RedPill's gateway alone also reads

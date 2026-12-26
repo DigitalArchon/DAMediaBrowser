@@ -104,7 +104,8 @@ def tee_stream(monkeypatch):
         sent.append(_sent(request))
         server = serving["server"]
         named = {"Content-Type": "text/event-stream", "X-Receipt-Id": server.receipt_id,
-                 "X-TEE-Verification-Route": server.route}
+                 "X-TEE-Verification-Route": server.route,
+                 "X-NanoGPT-TEE-Response": server.says}
         return Reply(server.stream(), {name: value for name, value in named.items() if value},
                      step=7)
 
@@ -235,6 +236,23 @@ class TestTheSessionIsFixedWhenItStarts:
         assert "AppImage carries it" in ai.not_ready(settings)
 
 
+def test_an_enclaves_proof_used_again_is_said_to_be_as_old_as_it_is():
+    """A sealed client's proof is good for five minutes of requests: "checked at" named
+    the last request's time, not the attestation's."""
+    class Kept(FakeSealed):
+        def attest(self, model):
+            attestation = super().attest(model)
+            attestation.proof = sealed.Verified(
+                hpke_public_key="ab" * 32, enclave="enclave.example", hardware="",
+                measurement="", release_digest="", release_tag="v1", latest_release="v1",
+                latest_checked=True, checked_at=1_800_000_000.0)
+            return attestation
+
+    session = PrivacySession(BASE, "sk-1", SEALED_MODEL, sealed_factory=lambda *a: Kept())
+    assert session.ensure().checked_at == 1_800_000_000.0
+    assert session.ensure().checked_at == 1_800_000_000.0
+
+
 class TestTee:
     def test_attested_first_then_streamed_then_checked_to_its_bytes(self, tee_stream):
         server = FakeNanoGpt(reply='{"ok": true}')
@@ -315,6 +333,47 @@ class TestTee:
         assert receipt.state == private_ai.FAILED
         assert private_ai.receipt_label(receipt) == ("⚠ TEE, check failed", private_ai.BAD)
         assert "reply: ⚠ TEE, check failed" in outbound.entries()[-1].detail
+
+    def test_a_reply_nano_gpt_took_the_price_out_of_is_verified(self, tee_stream):
+        """Since Dec 2026 it does that to every reply RedPill serves, after the gateway
+        signed it: each honest one read "check failed", in red, and the model was
+        attested again before the next request (DA Assistant's eb86959)."""
+        server = FakeNanoGpt(reply="Glass Harbor")
+        server.price_taken_out()
+        tee_stream(server)
+        settings = private_settings(server=server)
+        for _request in range(2):
+            assert ai.chat([], settings, json_reply=False) == "Glass Harbor"
+            receipt = ai.session_of(settings).last_receipt()
+            assert receipt.state == private_ai.VERIFIED, receipt.detail
+            assert "what RedPill charged for it ($0.0001938)" in receipt.detail
+            assert not receipt.doubted
+        assert len(server.plain_reports()) == 1, "nothing to doubt, so attested once"
+        listed = outbound.entries()[-1]
+        assert "reply: ✓ TEE, verified" in listed.detail
+        assert "received by the attested TEE" in listed.how
+
+    def test_but_not_one_changed_in_any_other_way_whatever_nano_gpt_says(self, tee_stream):
+        server = FakeNanoGpt(reply="Glass Harbor")
+        server.price_taken_out()
+        server.reply = "Glass Harbour"
+        tee_stream(server)
+        settings = private_settings(server=server)
+        ai.chat([], settings, json_reply=False)
+        receipt = ai.session_of(settings).last_receipt()
+        assert (receipt.state, receipt.doubted) == (private_ai.FAILED, True)
+        assert "more than the price it takes out was changed" in receipt.detail
+
+    def test_one_whose_price_could_not_be_told_in_time_is_amber(self, tee_stream, monkeypatch):
+        monkeypatch.setattr(ai.tee_price, "restored", lambda *_args: ai.tee_price.UNTOLD)
+        server = FakeNanoGpt(reply="Glass Harbor")
+        server.price_taken_out()
+        tee_stream(server)
+        settings = private_settings(server=server)
+        assert ai.chat([], settings, json_reply=False) == "Glass Harbor"
+        receipt = ai.session_of(settings).last_receipt()
+        assert private_ai.receipt_label(receipt)[1] == private_ai.WARN
+        assert "nano-gpt says it changed the reply" in receipt.detail
 
     def test_a_stream_cut_short_is_checked_as_not_whole_and_is_no_answer(self, tee_stream):
         server = FakeNanoGpt(cut=True)

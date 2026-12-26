@@ -895,8 +895,12 @@ On Nano-GPT there are two kinds, and the private model's name says which:
   receipt for it holding where there is one — for this reply, served after
   its request was sent (this computer's clock, give or take five minutes),
   so an earlier reply handed back fails. Only then does the reply read
-  **✓ TEE, verified**. Signed, but its text not compared (a stream nano-gpt
-  rebuilds, or one cut short), it reads **TEE, signed, text not compared**;
+  **✓ TEE, verified**. Nano-GPT takes the price RedPill charged out of its
+  models' replies after they are signed; the app works that price out, asking
+  nobody, and puts it back before comparing, so any other change still fails.
+  Signed, but its text not compared (a stream nano-gpt rebuilds, one cut
+  short, or a price not found in time), it reads **TEE, signed, text not
+  compared**;
   with no record to read (Chutes keeps none), **⚠ TEE, not verified** — as
   does a reply of a model attested through the gateway alone whose receipt
   doesn't hold; signed by another key, for other bytes or with a receipt

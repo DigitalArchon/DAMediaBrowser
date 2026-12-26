@@ -38,7 +38,6 @@ Every request is listed as it is made in outbound, for Help → What Was Sent.
 from __future__ import annotations
 
 import base64
-import hashlib
 import http.client
 import json
 import os
@@ -59,6 +58,7 @@ from . import (
     safejson,
     services,
     store,
+    tee_price,
 )
 
 DEFAULT_BASE_URL = "https://nano-gpt.com/api/v1"
@@ -1185,7 +1185,9 @@ def _tee_stream(url: str, api_key: str, body: dict, timeout=TIMEOUT_SECONDS) -> 
     _consume finds in it, with what the reply's check needs
     (private_ai.TeeClient.check_reply) - the hash of every byte the stream
     carried, [DONE] and whatever follows it too ("body_hash", None for a
-    stream that did not arrive whole), the receipt and route its headers
+    stream that did not arrive whole), those bytes, for the price nano-gpt
+    takes out of them to be put back ("carried", tee_price), whether its
+    headers say it changed them ("altered"), the receipt and route they
     name, and when the request was sent ("sent_at"), which the receipt must
     have been served after.
 
@@ -1205,13 +1207,13 @@ def _tee_stream(url: str, api_key: str, body: dict, timeout=TIMEOUT_SECONDS) -> 
     is read whatever its content type says. From DA Assistant's
     llm._private_call and SealedLore's openai_compat (Nov 2026)."""
     request = _prepared(url, api_key, dict(body, stream=True), accept="text/event-stream")
-    digest = hashlib.sha256()
+    carried = tee_price.Carried()
     # When the request went: the reply's receipt must have been served after it, or it
     # was another request's (private_ai.TeeClient.check).
     sent_at = time.time()
     try:
         with netguard.urlopen(request, timeout, follow_redirects=False) as response:
-            lines = _hashed_lines(response, digest)
+            lines = _hashed_lines(response, carried)
             result = _consume(lines)
             whole = result["done"] and _read_to_the_end(lines)
             status = getattr(response, "status", None) or 200
@@ -1229,7 +1231,10 @@ def _tee_stream(url: str, api_key: str, body: dict, timeout=TIMEOUT_SECONDS) -> 
             f"in it, not the stream a chat endpoint sends. Check the endpoint's address in "
             f"Settings → AI: a web page answers like this where the API was expected (an "
             f"address without its /v1, say).")
-    result["body_hash"] = "sha256:" + digest.hexdigest() if whole else None
+    result["body_hash"] = "sha256:" + carried.hexdigest() if whole else None
+    result["carried"] = carried if whole else None
+    result["altered"] = private_ai.says_altered(
+        {private_ai.ALTERED_HEADER: answered.get(private_ai.ALTERED_HEADER.lower())})
     result["receipt_id"] = answered.get("x-receipt-id") or answered.get("x-tee-signature-id")
     result["route"] = answered.get("x-tee-verification-route")
     result["sent_at"] = sent_at
@@ -1863,7 +1868,8 @@ def _private_chat(body: dict, messages, session: private_ai.PrivacySession,
             checked.append(session.check_reply(
                 result["id"], receipt_id=result["receipt_id"],
                 body_hash=result["body_hash"], route=result["route"],
-                sent_at=result["sent_at"], name_upstream=_names_upstreams(settings or {})))
+                sent_at=result["sent_at"], name_upstream=_names_upstreams(settings or {}),
+                altered=result["altered"], carried=result["carried"]))
             mine.append(checked[-1])
             answer = _answer_of(result)
     except private_ai.PrivacyError as exc:
