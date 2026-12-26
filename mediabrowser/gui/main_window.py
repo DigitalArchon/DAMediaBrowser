@@ -247,6 +247,8 @@ class MainWindow(QMainWindow):
         self._adopted = None
         # The libraries on show that the scan under way left out: not connected.
         self._skipped: list[str] = []
+        # What each library's last scan passed over, and why (library.SKIPPED_KEY).
+        self._passed_over: dict[str, list[dict]] = {}
         # Videos being identified from their right-click menu.
         self._identifying_videos: set[str] = set()
         # The screenshot being saved, if one is: its folder is looked at, and the
@@ -627,9 +629,18 @@ class MainWindow(QMainWindow):
         self.show_missing_button.clicked.connect(self.show_missing_videos)
         self.show_missing_button.hide()
 
+        # The same for what the last scan passed over.
+        self.show_skipped_button = QPushButton("Show Skipped…")
+        self.show_skipped_button.setToolTip(
+            "List what the last scan found and couldn't put on the shelf, and why"
+        )
+        self.show_skipped_button.clicked.connect(self.show_skipped)
+        self.show_skipped_button.hide()
+
         bar = self.statusBar()
         bar.addWidget(self.status_label, 1)
         bar.addPermanentWidget(self.network_status)
+        bar.addPermanentWidget(self.show_skipped_button)
         bar.addPermanentWidget(self.show_missing_button)
         bar.addPermanentWidget(self.progress)
         bar.addPermanentWidget(self.cancel_scan_button)
@@ -672,6 +683,12 @@ class MainWindow(QMainWindow):
         )
         show_missing_action.triggered.connect(self.show_missing_videos)
         file_menu.addAction(show_missing_action)
+        show_skipped_action = QAction("Show Skipped by the Last Scan…", self)
+        show_skipped_action.setToolTip(
+            "List what the last scan found and couldn't put on the shelf, and why"
+        )
+        show_skipped_action.triggered.connect(self.show_skipped)
+        file_menu.addAction(show_skipped_action)
         self.remove_missing_action = QAction("Remove Missing Videos…", self)
         self.remove_missing_action.triggered.connect(self.remove_missing_videos)
         file_menu.addAction(self.remove_missing_action)
@@ -1071,6 +1088,7 @@ class MainWindow(QMainWindow):
                 state = "warning"
             self._set_status(text, state)
         self.show_missing_button.setVisible(bool(roots) and bool(self._missing))
+        self.show_skipped_button.setVisible(bool(self._skipped_on_show()))
         if store.has_notices():
             # Once the event loop runs: at start, after the window is shown.
             QTimer.singleShot(0, self._say_notices)
@@ -1578,6 +1596,8 @@ class MainWindow(QMainWindow):
             root = data["settings"].get("library_root")
             current = self._prepared(store.load_library_for_root(root)) if root else data
             current[library.MOVED_KEY] = data.get(library.MOVED_KEY, 0)
+            if root:
+                self._passed_over[root] = data.get(library.SKIPPED_KEY) or []
             fresh.append(current)
         scanned = fresh
         if explicit:
@@ -1595,6 +1615,11 @@ class MainWindow(QMainWindow):
         if moved:
             text += (f" {moved} had been moved or renamed - their titles and chapters "
                      "came with them.")
+        passed_over = self._skipped_on_show()
+        if len(passed_over) == 1:
+            text += f" Skipped {Path(passed_over[0]['path']).name}: {passed_over[0]['why']}."
+        elif passed_over:
+            text += f" {len(passed_over)} skipped - Show Skipped… says which, and why."
         skipped, self._skipped = self._skipped, []
         if skipped:
             text += (f" {' and '.join(self._library_name(r) for r in skipped)} "
@@ -3087,6 +3112,27 @@ class MainWindow(QMainWindow):
         dialog.exec()
         if dialog.remove_requested:
             self.remove_missing_videos()
+
+    def _skipped_on_show(self) -> list[dict]:
+        """What the last scan of each library on show passed over. A library inside
+        another on show has its own said once."""
+        found = {}
+        for root in self.shown.roots():
+            for item in self._passed_over.get(root, ()):
+                found.setdefault(item["path"], item)
+        return list(found.values())
+
+    def show_skipped(self) -> None:
+        """List what the last scan passed over, and why."""
+        from mediabrowser.gui.dialogs.skipped_dialog import SkippedDialog
+
+        skipped = self._skipped_on_show()
+        if not skipped:
+            self._set_status("The last scan skipped nothing."
+                             if any(root in self._passed_over for root in self.shown.roots())
+                             else "Nothing scanned since the app started: rescan first.")
+            return
+        SkippedDialog(self, skipped).exec()
 
     def remove_missing_videos(self) -> None:
         locked = self.locked_ids()

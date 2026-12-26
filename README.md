@@ -178,7 +178,16 @@ sent since it started (see [What leaves this computer](#what-leaves-this-compute
 **Add a folder** scans it for videos, Blu-ray disc folders and DVD folders
 (a folder with a `VIDEO_TS` folder in it, as a rip copies the disc).
 Everything it finds appears on the shelf; click a cover to see that video's
-chapters.
+chapters. A disc is called after its folder; one in a folder that says only
+which disc of a set it is - *Disc 1*, *CD2*, *Bonus Disc* - has the folder
+above put before it: *Glass Harbor - Live - Disc 1*.
+
+**Skipped.** What a scan finds and can't put on the shelf it says, with the
+reason: a disc image (`.iso` - extract it to a folder), a `BDMV` folder that
+isn't in capitals or is still being copied, a disc or file that couldn't be
+read, a folder that couldn't be opened, a link to another folder (links
+aren't followed). **Show Skipped…** in the status bar, or in the File menu,
+lists them all.
 
 **DVDs** need nothing installed: the app reads a DVD's titles and chapters
 straight from its IFO files, and mpv plays it. A title is one video, like a
@@ -1121,7 +1130,8 @@ dropped, a drive that's unplugged — the rescan stops and changes nothing.
 Individual files that are away are kept, names and all, and listed as
 missing; putting them back and rescanning restores them, and one renamed
 or moved within the library is found under its new name. A file that
-couldn't be read this time keeps what was known about it too. To see which
+couldn't be read this time keeps what was known about it too, as does
+everything in a folder that couldn't be opened. To see which
 videos are missing, and which folder each was in, press **Show Missing…**
 beside the count in the status bar, or use **File → Show Missing Videos**;
 a folder that isn't there at all is marked as such, and **Copy List** puts

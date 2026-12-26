@@ -54,7 +54,7 @@ def endless_walk(monkeypatch):
     """A folder walk that goes on until cancelled, like a whole drive."""
     started = threading.Event()
 
-    def walk(root, cancel=None, on_folder=None):
+    def walk(root, cancel=None, on_folder=None, **kw):
         started.set()
         while True:
             if cancel is not None and cancel.is_set():

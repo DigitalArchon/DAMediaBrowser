@@ -101,6 +101,48 @@ class TestSeveralAtOnce:
         assert pump(app, lambda: not window._scanning)
         assert scanned == roots and window.shown.roots() == roots
 
+    def test_what_a_rescan_skipped_is_said_and_listed(self, two, monkeypatch, app):
+        from mediabrowser.gui.dialogs import skipped_dialog
+        from tests.test_chapters_dialog import pump
+
+        window, roots = two
+        window.show_libraries(roots)
+        assert window.show_skipped_button.isHidden()
+        window.show_skipped()
+        assert "rescan first" in window.status_label.text()
+        found = {roots[0]: [{"path": f"{roots[0]}/Glass Harbor.iso", "why": "a disc image"}]}
+
+        def rescan(root, **kwargs):
+            return store.load_library_for_root(root) | {library.SKIPPED_KEY: found.get(root, [])}
+
+        def scan():
+            window.rescan()
+            assert pump(app, lambda: not window._scanning)
+
+        monkeypatch.setattr(library, "rescan", rescan)
+        scan()
+        assert "Skipped Glass Harbor.iso: a disc image." in window.status_label.text()
+        assert not window.show_skipped_button.isHidden()
+        found[roots[1]] = [{"path": f"{roots[1]}/Disc", "why": "still being copied"}]
+        scan()
+        assert "2 skipped" in window.status_label.text()
+
+        opened = []
+        monkeypatch.setattr(skipped_dialog.SkippedDialog, "exec",
+                            lambda self: opened.append(self))
+        window.show_skipped()
+        (dialog,) = opened
+        assert dialog.tree.topLevelItemCount() == 2
+        assert dialog.tree.topLevelItem(1).child(0).text(0) == "still being copied"
+        assert "Glass Harbor.iso\n  a disc image" in skipped_dialog.as_text(dialog.skipped)
+
+        # A library not on show isn't spoken for; put right, there's nothing to say.
+        window.show_libraries([roots[1]])
+        assert [item["why"] for item in window._skipped_on_show()] == ["still being copied"]
+        found.clear()
+        scan()
+        assert window.show_skipped_button.isHidden()
+
     def test_a_playlist_can_span_them(self, two, monkeypatch):
         from PySide6.QtWidgets import QInputDialog
 

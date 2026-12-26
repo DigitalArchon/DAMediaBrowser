@@ -24,6 +24,7 @@ from . import (
     protection,
     scanner,
     store,
+    utils,
 )
 from .scanner import ScanCancelled
 
@@ -177,7 +178,7 @@ def name_single_chapters(data) -> int:
     """Give each single-chapter video file's chapter its file's name, marked as
     only that (naming.FILENAME_SOURCE) - and keep it in step with the
     video's name as that changes. Returns how many were set."""
-    from . import naming, utils
+    from . import naming
 
     changed = 0
     for video in data["videos"].values():
@@ -325,7 +326,29 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
             last_report[0] = now
             progress_cb(str(folder))
 
-    for kind, path in scanner.find_media_units(root_path, cancel=cancel, on_folder=on_folder):
+    # What a scan passed over, to be said: a disc that isn't on the shelf and
+    # nothing about why is a rescan that seems not to work.
+    skipped: list[dict] = []
+    # The folders that couldn't be listed: what's in one isn't known.
+    unlisted: list[str] = []
+
+    def on_skipped(path, why):
+        skipped.append({"path": str(path), "why": why})
+
+    def on_unlisted(folder, why):
+        unlisted.append(str(folder))
+        on_skipped(folder, f"this folder couldn't be read: {why}")
+
+    def keep_disc(kind, path, why):
+        """A disc not read this time: said, and what was known of it kept."""
+        known = {video_id: old_video for video_id, old_video in stored.items()
+                 if old_video["type"] == kind and old_video["path"] == str(path)}
+        new_videos.update(known)
+        on_skipped(path, f"{why} (what was known of it is kept)" if known else why)
+
+    for kind, path in scanner.find_media_units(
+            root_path, cancel=cancel, on_folder=on_folder, on_skipped=on_skipped,
+            on_unlisted=on_unlisted):
         if cancel is not None and cancel.is_set():
             raise ScanCancelled()
         beat(path)
@@ -355,6 +378,9 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
                 # forgetting it.
                 if video_id in stored:
                     new_videos[video_id] = stored[video_id]
+                else:
+                    on_skipped(path, "it couldn't be read as a video: damaged, or still "
+                                     "being copied")
                 continue
 
             kept = _keep_own_chapters(old_video, info["duration"])
@@ -378,12 +404,13 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
             try:
                 titles = bluray.probe_bluray_disc(path, min_bluray_seconds)
             except Exception:
-                for video_id, old_video in stored.items():
-                    if old_video["type"] == "bluray" and old_video["path"] == str(path):
-                        new_videos[video_id] = old_video
+                keep_disc(kind, path, BLURAY_UNREAD if bluray.is_available() else NO_LIBBLURAY)
+                continue
+            if not titles:
+                keep_disc(kind, path, _no_titles(min_bluray_seconds))
                 continue
 
-            disc_name = Path(path).name
+            disc_name = disc_name_of(path)
             multiple = len(titles) > 1
             for title in titles:
                 video_id = store.make_video_id("bluray", path, title["title_idx"])
@@ -416,10 +443,11 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
         elif kind == "dvd":
             try:
                 titles = dvd.probe_dvd_disc(path, min_bluray_seconds)
-            except Exception:
-                for video_id, old_video in stored.items():
-                    if old_video["type"] == "dvd" and old_video["path"] == str(path):
-                        new_videos[video_id] = old_video
+            except Exception as exc:
+                keep_disc(kind, path, f"the DVD couldn't be read: {exc}")
+                continue
+            if not titles:
+                keep_disc(kind, path, _no_titles(min_bluray_seconds))
                 continue
 
             disc_name = disc_name_of(path)
@@ -459,13 +487,19 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
         beat(video["path"])
         return not Path(video["path"]).exists()
 
+    # Nor does one in a folder that couldn't be listed, which wasn't looked for.
+    def unseen(video) -> bool:
+        return any(store.is_under(str(video["path"]), folder) for folder in unlisted)
+
     for video_id, old_video in stored.items():
-        if video_id not in new_videos and (locked(old_video) or gone(old_video)):
+        if video_id not in new_videos and (
+                locked(old_video) or unseen(old_video) or gone(old_video)):
             new_videos[video_id] = old_video
 
     moved = {} if fresh else _moved_within(
         {vid: stored[vid] for vid in stored
-         if vid not in walked and not locked(stored[vid]) and gone(stored[vid])},
+         if vid not in walked and not locked(stored[vid]) and not unseen(stored[vid])
+         and gone(stored[vid])},
         {vid: new_videos[vid] for vid in walked - set(stored)},
     )
     for old_id, new_id in moved.items():
@@ -475,6 +509,7 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
     if moved:
         playlists.remap_ids(data, moved)
     data[MOVED_KEY] = len(moved)
+    data[SKIPPED_KEY] = sorted(skipped, key=lambda s: s["path"].casefold())
 
     data["videos"] = new_videos
     data["settings"]["library_root"] = str(root_path)
@@ -491,13 +526,35 @@ def _rescan(root_path, progress_cb, force, cancel, network_uri, fresh, beat):
 # On a library as rescanned, never stored: how many videos it found moved
 # or renamed within it and kept the names of.
 MOVED_KEY = "_moved"
+# The same: what it passed over that looks as if it should be on the shelf,
+# as [{"path", "why"}].
+SKIPPED_KEY = "_skipped"
+
+BLURAY_UNREAD = "libbluray couldn't open the disc: it's damaged, or still being copied"
+NO_LIBBLURAY = "libbluray isn't installed, and a Blu-ray can't be read without it"
+
+
+def _no_titles(min_seconds) -> str:
+    return f"no title of {min_seconds} seconds or longer could be read from the disc"
 
 
 def disc_name_of(path) -> str:
-    """A disc folder's name: a DVD copied as just its VIDEO_TS folder is
-    called after the folder it's in."""
-    path = Path(path)
-    return path.parent.name if path.name.upper() == dvd.FOLDER and path.parent.name else path.name
+    """A disc's name: its folder's - a DVD copied as just its VIDEO_TS folder
+    is called after the folder it's in.
+
+    A folder that says only which disc of a set it is ("Disc 1", "CD2") has
+    the one it's in put before it, which says what of: "Glass Harbor - Live -
+    Disc 1". By the folders alone, not by where the library starts: a video's
+    name is the same in every library that shows it.
+    """
+    folder = Path(path)
+    if folder.name.upper() == dvd.FOLDER and folder.parent.name:
+        folder = folder.parent
+    parts = [folder.name]
+    while utils.only_a_disc_number(folder.name) and folder.parent.name:
+        folder = folder.parent
+        parts.insert(0, folder.name)
+    return " - ".join(parts)
 
 
 DISC_TYPES = ("bluray", "dvd")

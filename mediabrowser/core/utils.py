@@ -47,6 +47,36 @@ _LEADING_NUMBER_RE = re.compile(r"^\s*\d{1,3}\s*[.\-)]\s+")
 _RECORDED_AT_RE = re.compile(r"^\s*(?:19|20)\d{6}(?:[\s_-]*\d{4}(?!\d))?\s*")
 # The suffix a multi-title Blu-ray's titles get: "Disc - Title 8".
 _TITLE_SUFFIX_RE = re.compile(r"\s+-\s+Title\s+\d+$")
+# The words a folder is called by when its name says only which disc of a set
+# it is, or what kind: "Disc 1", "CD2", "Blu-ray", "Bonus Disc", "Disc 2 of 3".
+_DISC_WORDS = frozenset((
+    "disc", "disk", "cd", "dvd", "bd", "bdrom", "blu", "ray", "bluray", "uhd", "4k",
+    "vol", "volume", "bonus", "extra", "extras", "main", "of",
+))
+_WORD_RE = re.compile(r"[^\W_]+")
+_NUMBERED_WORD_RE = re.compile(r"([^\W\d_]*)\d{1,2}")
+# That at the end of a disc's name (library.disc_name_of): " - Disc 1".
+_DISC_NUMBER_RE = re.compile(r"\s+-\s+([^-]+(?:-[^-\s]+)*)$")
+
+
+def only_a_disc_number(name: str) -> bool:
+    """Whether a folder's name says which disc of a set it is and not what of."""
+    words = _WORD_RE.findall(name.casefold())
+    for word in words:
+        numbered = _NUMBERED_WORD_RE.fullmatch(word)
+        if word not in _DISC_WORDS and not (
+                numbered and (not numbered[1] or numbered[1] in _DISC_WORDS)):
+            return False
+    return bool(words)
+
+
+def without_disc_number(name: str) -> str:
+    """A video's name less the " - Disc 1" its folder put at the end."""
+    while (match := _DISC_NUMBER_RE.search(name)) and only_a_disc_number(match[1]):
+        name = name[:match.start()]
+    return name
+
+
 # What MusicBrainz's search reads as syntax rather than words: in
 # "RETURNS -THE MOON GOES ON-" the hyphen means "without", and the
 # release it names is the one search that can't find it.
@@ -75,7 +105,7 @@ def suggest_search_query(video, library_root=None, max_folders: int = 2) -> str:
     `max_folders` of those (below the library root) are put in front. A
     folder whose name is already in the text adds nothing and is skipped.
     """
-    name = _TITLE_SUFFIX_RE.sub("", video["display_name"])
+    name = without_disc_number(_TITLE_SUFFIX_RE.sub("", video["display_name"]))
     bare = _RECORDED_AT_RE.sub("", _LEADING_NUMBER_RE.sub("", name))
     name = guess_search_query(bare) or guess_search_query(name)
 
