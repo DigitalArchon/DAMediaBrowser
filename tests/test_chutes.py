@@ -407,7 +407,8 @@ class SealedToAnAttestedInstance(unittest.TestCase):
             instance.evidence = evidence
 
         slow(newcomer)
-        slow(self.fake.instances[-1], lambda: setattr(self.fake, "instances", [*self.fake.instances, newcomer]))
+        slow(self.fake.instances[-1],
+             lambda: setattr(self.fake, "instances", [*self.fake.instances, newcomer]))
         ask(chutes_client)
         self.assertEqual(self.fake.count(f"/e2e/instances/{CHUTE}"), 2)     # its nonces had run out
         self.assertEqual(self.fake.count(f"/instances/{newcomer.id}/evidence"), 0)
