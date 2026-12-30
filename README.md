@@ -862,7 +862,7 @@ On Nano-GPT there are two kinds, and the private model's name says which:
   its proof is five minutes old, time asleep included. The default,
   `private/kimi-k3-1-pro` (Kimi K3.1 Pro, post-trained from Kimi K3), can
   see the frames and always reasons, which makes it one of the dearest;
-  `private/deepseek-v4-1-flash` is quicker and far cheaper. They cost
+  `private/deepseek-v4-1-flash-1214` is quicker and far cheaper. They cost
   about 5% more than the same model as `TEE/`. They haven't been tried
   against this app's prompts as thoroughly as Claude Sonnet has.
 - **`TEE/` models are attested, not sealed.** Before the first request,

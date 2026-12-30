@@ -2111,7 +2111,7 @@ RECOMMENDED = {
 # The same, for Privacy Mode: the end-to-end encrypted models that can see.
 PRIVATE_RECOMMENDED = {
     DEFAULT_PRIVATE_MODEL: "post-trained from Kimi K3, always reasons - the default",
-    "private/deepseek-v4-1-flash": "quicker and far cheaper, less sure of a setlist",
+    "private/deepseek-v4-1-flash-1214": "quicker and far cheaper, less sure of a setlist",
 }
 # What nano-gpt charges for a private/ model over its TEE/ twin (Nov 2026).
 PRIVATE_MODE_MARKUP = 1.05
