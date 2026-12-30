@@ -640,12 +640,15 @@ class TestTheMarksSayWhatTheyMean:
 
     def test_detect_chapters_after_an_answer(self, app, window, tmp_path, measured,
                                              no_searching, attested_tee, model):
+        from tests.test_attestation import SENT
+
         def answered(situation):
             # As the real one does on its way: the request's reply is checked.
             session = ai.session_of(dialog._ai_settings)
             session.ensure()
-            session.check_reply("chatcmpl-42", body_hash="sha256:" + hashlib.sha256(
-                attested_tee.stream()).hexdigest())
+            session.check_reply("chatcmpl-42", sent_at=SENT,
+                                body_hash="sha256:" + hashlib.sha256(
+                                    attested_tee.stream()).hexdigest())
             return names_reply("Paper Lanterns", "Northbound", "Song 7")(situation)
 
         model["reply"] = answered

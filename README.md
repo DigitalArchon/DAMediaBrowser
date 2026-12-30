@@ -892,18 +892,19 @@ On Nano-GPT there are two kinds, and the private model's name says which:
   Each request is streamed, and its reply checked against the record
   nano-gpt keeps of it, found by the receipt the reply names: signed by one
   of the attested keys, for the exact bytes that came, with RedPill's
-  receipt for it holding where there is one — for this reply, served after
+  receipt for it holding — for this reply, served after
   its request was sent (this computer's clock, give or take five minutes),
   so an earlier reply handed back fails. Only then does the reply read
   **✓ TEE, verified**. Nano-GPT takes the price RedPill charged out of its
   models' replies after they are signed; the app works that price out, asking
-  nobody, and puts it back before comparing, so any other change still fails.
+  nobody, and puts it back before comparing, so one changed in any other way
+  never reads as verified.
   Signed, but from a model whose every reply nano-gpt rewrites, so that its
   text can't be compared, it reads **TEE, signed, text not compared**;
   with no record to read (Chutes keeps none), or a text that couldn't be
   compared with it (cut short, or a price not found in time), **⚠ TEE, not
-  verified** — as does a reply of a model attested through the gateway alone
-  whose receipt doesn't hold; signed by another key, for other bytes or with a receipt
+  verified** — as does a reply whose record comes without a receipt, which is
+  what says when it was served; signed by another key, for other bytes or with a receipt
   that doesn't hold, **⚠ TEE, check failed**. Each mark's tooltip says what
   it means and what is someone's word. On Help → What Was Sent, the request
   itself reads *received by the attested TEE* only once its reply's record

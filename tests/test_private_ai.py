@@ -517,7 +517,7 @@ class TestTee:
         on the gateway's signature alone, and says why. From SealedLore (dd39efc), by
         way of DA Assistant (9b9743b)."""
         from tests.test_attestation import RELAYED, ShapedNanoGpt
-        bare = ShapedNanoGpt(lambda nonce: (200, RELAYED), aci="bound")
+        bare = ShapedNanoGpt(lambda nonce: (200, RELAYED), aci="bound", receipts=False)
         tee_stream(bare)
         settings = private_settings(model="TEE/deepseek-v3.2", server=bare)
         assert ai.chat([], settings, json_reply=False) == "Hello there"
@@ -540,13 +540,13 @@ class TestTee:
         Strict has the model attested again before anything more is sent to it. A
         verified one, or any reply without Strict, is not. From DA Assistant's tests
         (Nov 2026)."""
-        from tests.test_attestation import stream_hash
+        from tests.test_attestation import SENT, stream_hash
 
         def replies(server, strict=True, **record):
             session = PrivacySession(BASE, "sk-1", TEE_MODEL, strict=strict,
                                      tee_factory=server.tee_client)
             session.ensure()
-            state = session.check_reply("chatcmpl-1", **record).state
+            state = session.check_reply("chatcmpl-1", sent_at=SENT, **record).state
             session.ensure()
             return state, len(server.plain_reports())
 

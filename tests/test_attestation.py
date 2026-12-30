@@ -176,7 +176,7 @@ class FakeNanoGpt:
     def __init__(self, nonce_bound=True, gpu=True, evidence=True, signer=KEY,
                  attestation_status=200, signature_status=200, reply="Hello there",
                  intel=UP_TO_DATE, nvidia=8, nras_status=200, attestation_extra=None,
-                 signed_bytes=None, tied=None, receipts=False, upstream="verified",
+                 signed_bytes=None, tied="e2ee", receipts=True, upstream="verified",
                  receipt_key=None, digest=None, not_after=4_000_000_000, receipt_id=None,
                  route=None, not_ready=0, tail=b"", cut=False, aci=None, record=None,
                  record_body=None, record_status=200, record_length=None, served_at=SERVED):
@@ -564,9 +564,10 @@ class TeeAttestation(unittest.TestCase):
         client = server.tee_client(API_URL, "k", TEXT)
         client.attest()
         came = stream_hash(server.stream())
-        self.assertEqual(client.check_reply("chatcmpl-1", body_hash=came)[0],
+        self.assertEqual(client.check_reply("chatcmpl-1", body_hash=came,
+                                            sent_at=SENT)[0],
                          privacy.VERIFIED)
-        self.assertEqual(client.check_reply("chatcmpl-1")[0], privacy.UNCHECKED,
+        self.assertEqual(client.check_reply("chatcmpl-1", sent_at=SENT)[0], privacy.UNCHECKED,
                          "no bytes to compare")
         state, detail = client.check_reply("chatcmpl-1",
                                            body_hash=stream_hash(b"data: [DONE]\n\n"))
@@ -1818,60 +1819,53 @@ class GatewaysOwnReport(unittest.TestCase):
         attestation = chutes.tee_client(API_URL, "k", "TEE/kimi-k3").attest()
         self.assertEqual((attestation.level, attestation.fell_short), ("full", []))
 
-    def test_through_the_gateway_alone_a_reply_without_a_receipt_is_not_verified(self):
-        """The gateway's signature on a reply's record says only that the reply passed
-        through it; the receipt is its word that the model's own enclave answered. A
-        record with no receipt was "verified" all the same, as for a model attested in
-        its own right. From SealedLore (dd39efc, Nov 11 2026)."""
-        bare = ShapedNanoGpt(lambda nonce: (200, RELAYED), aci="bound")
-        client = bare.tee_client(API_URL, "k", "TEE/deepseek-v3.2")
+    def test_leaving_a_replys_receipt_out_never_reads_better_than_sending_it(self):
+        """The receipt is what dates a reply, and says that the model's machine was
+        verified. An earlier reply handed back, or one whose machine was not verified,
+        failed with its receipt and was "verified" with it cut, but for a model attested
+        through the gateway alone (until Dec 30 2026; from SealedLore, 4f3d47d1)."""
+        def state(body=None, alone=False, **server):
+            if alone:
+                fake = ShapedNanoGpt(lambda nonce: (200, RELAYED), aci="bound", **server)
+            else:
+                fake = FakeNanoGpt(**server)
+            client = fake.tee_client(API_URL, "k", "TEE/deepseek-v3.2" if alone else TEXT)
+            client.attest()
+            more = {} if body is None else {"body_hash": stream_hash(body)}
+            return self.check(client, fake, **more)[0]
+
+        # How the receipt keys come to be known: the gateway's own report, a quote that
+        # binds them, or published beside a key the quote binds; and the gateway alone.
+        for known in ({"aci": "bound"}, {"tied": "statement"}, {"tied": "e2ee"},
+                      {"alone": True}):
+            with self.subTest(known=known):
+                self.assertEqual(state(**known), privacy.VERIFIED)
+                for bad in ({"served_at": 1_000_000_000}, {"upstream": "failed"}):
+                    self.assertEqual(state(**known, **bad), privacy.FAILED)
+                    self.assertEqual(state(**known, **bad, receipts=False),
+                                     privacy.UNCHECKED)
+                self.assertEqual(state(**known, receipts=False), privacy.UNCHECKED)
+                # What the record itself shows false still fails, receipt or none.
+                self.assertEqual(state(b"other", **known, receipts=False), privacy.FAILED)
+
+    def test_a_receipt_no_attested_key_can_be_held_to_is_none(self):
+        for fake in (FakeNanoGpt(tied="none"), FakeNanoGpt(tied="statement", not_after=None),
+                     ShapedNanoGpt(lambda nonce: (200, RELAYED), aci="bound",
+                                   not_after=None)):
+            client = fake.tee_client(API_URL, "k", TEXT)
+            client.attest()
+            self.assertIsNone(client.keyset)
+            state, detail = self.check(client, fake)
+            self.assertEqual(state, privacy.UNCHECKED, detail)
+            self.assertIn("its receipt could not be read under the attested keys", detail)
+        # Nor is a model whose replies cannot be compared any the better for it.
+        bare = FakeNanoGpt(receipts=False)
+        client = bare.tee_client(API_URL, "k", TEXT)
         client.attest()
-        self.assertTrue(client.receipt_required)
-        state, detail = self.check(client, bare)
+        with mock.patch.object(privacy, "REBUILT_STREAMS", {TEXT}):
+            state, detail = self.check(client, bare, body_hash=None)
         self.assertEqual(state, privacy.UNCHECKED, detail)
-        self.assertIn("it came with no receipt, and through RedPill's gateway alone only "
-                      "a receipt says the model's own enclave answered it", detail)
-        # Without the bytes to compare either: still not on the signature alone.
-        self.assertEqual(self.check(client, bare, body_hash=None)[0], privacy.UNCHECKED)
-        # A receipt the attested keys cannot be held to is none either.
-        undated = ShapedNanoGpt(lambda nonce: (200, RELAYED), aci="bound", receipts=True,
-                                not_after=None)
-        client = undated.tee_client(API_URL, "k", "TEE/deepseek-v3.2")
-        client.attest()
-        self.assertIsNone(client.keyset)
-        state, detail = self.check(client, undated)
-        self.assertEqual(state, privacy.UNCHECKED, detail)
-        self.assertIn("its receipt could not be read under the attested keys", detail)
-        # A model attested itself needs none: its own key signed the record.
-        itself = FakeNanoGpt(aci="bound")
-        client = itself.tee_client(API_URL, "k", TEXT)
-        client.attest()
-        self.assertFalse(client.receipt_required)
-        self.assertEqual(self.check(client, itself, receipt_id=None)[0], privacy.VERIFIED)
-
-    def test_the_receipt_rule_goes_once_the_model_attests_in_its_own_right(self):
-        """Set by the gateway standing in, and cleared at the start of every
-        attestation: the model's own report answering again is the model attested."""
-        shape = {"body": RELAYED}
-
-        def respond(nonce):
-            if shape["body"] is RELAYED:
-                return 200, RELAYED
-            report = bytes.fromhex(address_of(KEY).lower()[2:]) + bytes(12) + \
-                bytes.fromhex(nonce)
-            return 200, {"signing_address": address_of(KEY).lower(),
-                         "intel_quote": fake_quote(report),
-                         "nvidia_payload": json.dumps({"nonce": nonce,
-                                                       "evidence_list": []})}
-
-        server = ShapedNanoGpt(respond, aci="bound")
-        client = server.tee_client(API_URL, "k", "TEE/qwen3.6-27b")
-        client.attest()
-        self.assertTrue(client.receipt_required)
-        shape["body"] = None
-        client.attest()
-        self.assertFalse(client.receipt_required)
-        self.assertEqual(self.check(client, server, receipt_id=None)[0], privacy.VERIFIED)
+        self.assertIn("it came with no receipt", detail)
 
     def test_strict_refuses_a_model_attested_through_the_gateway(self):
         server = ShapedNanoGpt(lambda nonce: (200, RELAYED), aci="bound", receipts=True)
@@ -2290,8 +2284,8 @@ class ProviderBehindAReply(unittest.TestCase):
     def test_a_session_named_by_a_receipt_not_read_is_never_looked_up(self):
         server = FakeNanoGpt(tied="none", receipts=True, record=TINFOIL)
         _client, found = self.named(server)
-        self.assertEqual(found.state, privacy.VERIFIED)
-        self.assertIn("its receipt was not read under the attested keys", found.upstream.note)
+        self.assertEqual(found.state, privacy.UNCHECKED)
+        self.assertIsNone(found.upstream)
         self.assertEqual(server.records_asked, [])
 
     def test_a_reply_short_of_signed_names_nobody_and_asks_nothing(self):
@@ -2486,10 +2480,9 @@ class Receipts(unittest.TestCase):
                          "RedPill's own form binds the receipt keys")
         loose, server = self.client(tied="none")
         self.assertIsNone(loose.keyset)
-        # Still signed by the attested key, for these bytes: the receipt goes unread.
         state, detail = self.check(loose, server)
-        self.assertEqual(state, privacy.VERIFIED)
-        self.assertNotIn("receipt", detail)
+        self.assertEqual(state, privacy.UNCHECKED)
+        self.assertIn("its receipt could not be read under the attested keys", detail)
 
     def test_the_receipt_keys_are_named_short_whether_a_keyset_comes_or_not(self):
         """Leaving the keyset out must never read better than sending it loose."""
@@ -2612,7 +2605,7 @@ class ReplyMarks(unittest.TestCase):
         relaxed = PrivacySession(API_URL, "k", TEXT, tee_factory=server.tee_client)
         relaxed.ensure()
         with mock.patch.object(privacy, "REBUILT_STREAMS", {TEXT}):
-            signed = relaxed.check_reply("chatcmpl-1")
+            signed = relaxed.check_reply("chatcmpl-1", sent_at=SENT)
         self.assertEqual(signed.state, privacy.SIGNED)
         self.assertFalse(signed.doubted)
 

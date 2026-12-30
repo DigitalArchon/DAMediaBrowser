@@ -398,7 +398,7 @@ byte of the reply is hashed as it arrives, and the reply is checked against the 
 nano-gpt keeps of it, signed by the attested key:
 
 - *✓ TEE, verified*: the attested key signed the record of the exact bytes that came,
-  and RedPill's receipt for it, where one came, holds: for the same reply, served after
+  and RedPill's receipt for it holds: for the same reply, served after
   this request was sent (so not an earlier reply handed back), and saying the machine it
   came from was verified. The receipt's time is held to this computer's clock, give or
   take five minutes, so a clock that is far out makes replies fail their check.
@@ -417,8 +417,9 @@ nano-gpt keeps of it, signed by the attested key:
 - *⚠ TEE, not verified*: no record could be read — Chutes signs none, or the check could
   not be made — or the text could not be compared with it: the reply was cut short and has
   no whole, or nano-gpt said it changed the reply and the price couldn't be found in the
-  three seconds given to it. Nothing then shows that the enclave wrote it. A reply of a model attested through RedPill's gateway alone also reads
-  this unless its receipt holds, since only the receipt says the model's own enclave
+  three seconds given to it. Nothing then shows that the enclave wrote it. A reply also
+  reads this when its record comes with no receipt, or one the attested keys can't be held
+  to: only the receipt says when the reply was served, and that the model's own enclave
   answered.
 
 The mark is shown after **Test** on the AI tab and under Detect Chapters' answer, whose

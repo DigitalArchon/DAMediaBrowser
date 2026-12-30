@@ -1080,10 +1080,6 @@ class TeeClient:
         self.signers = frozenset()
         # Attested by its instances (Chutes), whose replies carry no record.
         self.instances = False
-        # Attested through the gateway alone (_attest_gateway_alone): a reply is verified
-        # only with a receipt that holds, the gateway's word that the model's own enclave
-        # answered it. From SealedLore (Nov 11 2026).
-        self.receipt_required = False
         # The gateway's receipt keys, when tied to the attested quote (_take_keyset).
         self.keyset = None
         self.keyset_digest = None
@@ -1252,8 +1248,6 @@ class TeeClient:
 
     def _attest(self):
         """attest()'s checks, in their order."""
-        # What only the gateway alone stands for, set again if it does this time.
-        self.receipt_required = False
         # The two reports at once, each for a nonce of its own: one after the other, a
         # model was waited for twice (until Dec 2026). What they are held to is as it was,
         # and the gateway's is judged first.
@@ -1411,9 +1405,9 @@ class TeeClient:
         day, a 504 asked again). Its replies are signed by the gateway's bound keys and
         carry its receipts; the model's own enclave and GPUs are then the gateway's word
         in each receipt (`upstream.verified`), not checked here - so it falls short
-        twice over: the gateway, and no GPU evidence. And a reply of it is verified only
-        with a receipt that holds under the gateway's keys (check_reply): the gateway's
-        signature on the record says only that the reply passed through it. From
+        twice over: the gateway, and no GPU evidence. A reply of it is verified only with a
+        receipt that holds under the gateway's keys, as every model's is (check): the
+        gateway's signature on the record says only that the reply passed through it. From
         SealedLore."""
         check = _Checks(f"{why}: the gateway that answers it is attested instead")
         check.merge(gateway.check)
@@ -1423,7 +1417,6 @@ class TeeClient:
                    "request on to the model's host, and each reply's receipt carries the "
                    "gateway's word that its upstream was verified")
         self.signing_address, self.signers, self.instances = None, gateway.signers, False
-        self.receipt_required = True
         self._take_keyset(gateway.keyset, "the quote binds its receipt keys", check)
         return check.attestation(self.model, "gateway's keys bound to our nonce",
                                  signers=self.signers, attested="gateway")
@@ -1557,7 +1550,8 @@ class TeeClient:
         not_after = keyset.get("not_after")
         if not isinstance(not_after, int) or isinstance(not_after, bool) \
                 or not_after <= time.time():
-            check.note("its receipt keys have expired, so receipts are not checked")
+            check.note("its receipt keys have expired, so receipts are not checked, and no "
+                       "reply reads as verified")
             check.fall_short("receipt keys expired")
             return
         self.keyset, self.keyset_digest = keyset, _digest(_canonical(keyset))
@@ -1858,14 +1852,15 @@ class TeeClient:
         against the gateway's keys, where those were attested.
 
         VERIFIED: signed by the attested key, for these exact bytes, or these and the
-        price that was taken out of them, its receipt holding where it was read. SIGNED:
-        signed by it, the bytes of a kind that cannot be compared. FAILED: signed by
+        price that was taken out of them, its receipt holding. SIGNED:
+        the same, the bytes of a kind that cannot be compared. FAILED: signed by
         another key, or for other bytes, or a receipt that does not hold or was served at
         another time than this request. UNCHECKED: no record could be read, its bytes
-        could not be told from others, the gateway's keys changed since it was attested, or -
-        for a model attested through the gateway alone (receipt_required) - no receipt
-        held under the attested keys, the only word that the model's own enclave
-        answered it.
+        could not be told from others, the gateway's keys changed since it was attested, or
+        it came with no receipt that could be read under the attested keys, however its
+        model was attested: the signature alone does not say when, and an earlier reply
+        handed back with its receipt cut read "verified", where with it, it failed (until
+        Dec 30 2026; from SealedLore, 4f3d47d1).
         Until Nov 2026 only the signer was checked, so "signed" said nothing of the text
         shown. From SealedLore (Nov 2026).
 
@@ -1924,38 +1919,35 @@ class TeeClient:
                 untold = ("nano-gpt says it changed it after it was signed, and whether it "
                           "changed more than the price it takes out could not be told")
         receipt = body.get("receipt")
-        read = isinstance(receipt, dict) and self.keyset is not None
-        if read:
-            try:
-                holds = self._receipt_holds(receipt, request_hash, response_hash)
-            except PrivacyError as e:
-                return ReplyCheck(UNCHECKED, str(e))
-            if not holds:
-                return ReplyCheck(FAILED, "RedPill's receipt for it does not hold")
-            try:
-                elsewhen = self._served_for(receipt, sent_at)
-            except PrivacyError as e:
-                return ReplyCheck(UNCHECKED, str(e))
-            if elsewhen:
-                return ReplyCheck(FAILED, elsewhen)
-        if self.receipt_required and not read:
-            # Attested through the gateway alone, the gateway's signature says only that
-            # the reply passed through it: its receipt is its word that the model's own
-            # enclave answered, and without one that holds under the attested keys, that
-            # much was not checked. A model attested itself needs none: its own key
-            # signed the record. From SealedLore (Nov 11 2026).
+        if not isinstance(receipt, dict) or self.keyset is None:
+            # The signature alone says that the attested key signed this text: not when
+            # (nano-gpt can hand back an earlier reply, signed as this one is), nor that
+            # the machine the gateway passed the request to was verified. Only the receipt
+            # says those.
             why = ("its receipt could not be read under the attested keys"
                    if isinstance(receipt, dict) else "it came with no receipt")
-            return ReplyCheck(UNCHECKED, (f"{why}, and through RedPill's gateway alone only "
-                                          f"a receipt says the model's own enclave answered "
-                                          f"it: the gateway's signature on its record says "
-                                          f"only that it passed through"))
+            return ReplyCheck(UNCHECKED, (f"{why}, and only a receipt says when a reply was "
+                                          f"served, and that the model's own enclave "
+                                          f"answered it: the signature on its record does "
+                                          f"not"))
+        try:
+            holds = self._receipt_holds(receipt, request_hash, response_hash)
+        except PrivacyError as e:
+            return ReplyCheck(UNCHECKED, str(e))
+        if not holds:
+            return ReplyCheck(FAILED, "RedPill's receipt for it does not hold")
+        try:
+            elsewhen = self._served_for(receipt, sent_at)
+        except PrivacyError as e:
+            return ReplyCheck(UNCHECKED, str(e))
+        if elsewhen:
+            return ReplyCheck(FAILED, elsewhen)
         if untold:
             # Never SIGNED: nano-gpt could have any change read so, by owning up to one and
             # making the prices take too long, or by ending the reply early. From
             # SealedLore (3f3fcd0c, Dec 29 2026).
             return ReplyCheck(UNCHECKED, untold)
-        held = "; RedPill's receipt for it holds" if read else ""
+        held = "; RedPill's receipt for it holds"
         if not rebuilt:
             put_back = (f" once what RedPill charged for it (${price}), which nano-gpt "
                         f"takes out, is put back" if price else "")
@@ -1967,11 +1959,6 @@ class TeeClient:
                                         f"rebuilds this model's stream"))
         if not name_upstream:
             return found
-        if not read:
-            # A session named by a receipt that was not read under the attested keys is
-            # anyone's word.
-            return ReplyCheck(found.state, found.detail, TeeUpstream(
-                note="its receipt was not read under the attested keys"))
         try:
             upstream = self.served_by(receipt)
         except Exception as e:  # noqa: BLE001 - the lookup never fails the reply's check
