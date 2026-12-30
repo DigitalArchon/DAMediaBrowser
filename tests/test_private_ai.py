@@ -365,15 +365,18 @@ class TestTee:
         assert "more than the price it takes out was changed" in receipt.detail
 
     def test_one_whose_price_could_not_be_told_in_time_is_amber(self, tee_stream, monkeypatch):
-        monkeypatch.setattr(ai.tee_price, "restored", lambda *_args: ai.tee_price.UNTOLD)
+        monkeypatch.setattr(ai.tee_price, "restored",
+                            lambda *_args, **_more: ai.tee_price.UNTOLD)
         server = FakeNanoGpt(reply="Glass Harbor")
         server.price_taken_out()
         tee_stream(server)
         settings = private_settings(server=server)
         assert ai.chat([], settings, json_reply=False) == "Glass Harbor"
         receipt = ai.session_of(settings).last_receipt()
+        # Never "signed, text not compared": nano-gpt could have any change read so.
+        assert receipt.state == private_ai.UNCHECKED
         assert private_ai.receipt_label(receipt)[1] == private_ai.WARN
-        assert "nano-gpt says it changed the reply" in receipt.detail
+        assert "nano-gpt says it changed it" in receipt.detail
 
     def test_a_stream_cut_short_is_checked_as_not_whole_and_is_no_answer(self, tee_stream):
         server = FakeNanoGpt(cut=True)
@@ -382,8 +385,8 @@ class TestTee:
         with pytest.raises(ai.AIError, match="cut off before it was complete"):
             ai.chat([], settings, json_reply=False)
         receipt = ai.session_of(settings).last_receipt()
-        assert receipt.state == private_ai.SIGNED
-        assert "the reply did not arrive whole" in receipt.detail
+        assert receipt.state == private_ai.UNCHECKED
+        assert "it did not arrive whole" in receipt.detail
         assert outbound.entries()[-1].outcome == outbound.FAILED
 
     @pytest.mark.parametrize(("body", "kind"), [
@@ -477,10 +480,10 @@ class TestTee:
 
     def test_what_was_sent_is_received_only_once_its_replys_record_shows_it(
             self, tee_stream, monkeypatch):
-        """A reply with no signed record (Chutes keeps none) or one whose check failed
-        leaves what was sent not shown to reach the attested enclave; a stream that
-        ended short whose record the attested key signed was received, though no answer
-        came of it; and one that never brought a reply says nothing of it."""
+        """A reply with no signed record (Chutes keeps none), one whose check failed and
+        a stream that ended short, which has no whole to compare, leave what was sent not
+        shown to reach the attested enclave; and one that never brought a reply says
+        nothing of it."""
         from tests.test_attestation import InstanceEvidence, ShapedNanoGpt
         instances = InstanceEvidence()
         chutes = ShapedNanoGpt(lambda nonce: (200, instances.body(nonce)))
@@ -499,7 +502,7 @@ class TestTee:
             ai.chat([], private_settings(server=cut), json_reply=False)
         failed = outbound.entries()[-1]
         assert failed.outcome == outbound.FAILED
-        assert failed.how.endswith(": received by the attested TEE")
+        assert failed.how.endswith(": ⚠ not shown to reach the attested enclave")
         monkeypatch.setattr(netguard, "_transport", lambda request, timeout: Reply(
             b"<html></html>", {"Content-Type": "text/html"}))
         with pytest.raises(ai.AIError):
@@ -531,7 +534,7 @@ class TestTee:
         assert receipt.state == private_ai.VERIFIED, receipt.detail
         assert "RedPill's receipt for it holds" in receipt.detail
 
-    def test_strict_attests_again_after_a_reply_less_than_verified(self):
+    def test_strict_attests_again_after_a_reply_less_than_verified(self, monkeypatch):
         """Signed by the attested key but not shown to be for the text that came, no
         record to read, or a record of other bytes: less than a verified reply, and
         Strict has the model attested again before anything more is sent to it. A
@@ -549,12 +552,16 @@ class TestTee:
 
         # On an enclave that proves everything (GpusTied), which Strict accepts.
         came = {"body_hash": stream_hash(FakeNanoGpt().stream())}
-        assert replies(GpusTied(tied="statement")) == (private_ai.SIGNED, 2)
+        assert replies(GpusTied(tied="statement")) == (private_ai.UNCHECKED, 2)
         assert replies(GpusTied(tied="statement", signature_status=500),
                        **came) == (private_ai.UNCHECKED, 2)
         assert replies(GpusTied(tied="statement", signed_bytes=b"data: [DONE]\n\n"),
                        **came) == (private_ai.FAILED, 2)
         assert replies(GpusTied(tied="statement"), **came) == (private_ai.VERIFIED, 1)
+        assert replies(GpusTied(tied="statement"), strict=False) == (private_ai.UNCHECKED, 1)
+        # One whose replies nano-gpt always rebuilds: signed, and no more can be said.
+        monkeypatch.setattr(private_ai, "REBUILT_STREAMS", {TEE_MODEL})
+        assert replies(GpusTied(tied="statement")) == (private_ai.SIGNED, 2)
         assert replies(GpusTied(tied="statement"), strict=False) == (private_ai.SIGNED, 1)
 
     def test_strict_attests_again_after_a_signature_by_another_key(self, tee_stream):

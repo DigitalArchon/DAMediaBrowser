@@ -184,9 +184,6 @@ TEE_HOOKS = (
     ("            # netguard's refusals among them: a proxy set in Settings that cannot be used.",
      "            # netguard's refusals among them: an environment's proxy that cannot be used."),
     ("hashed by llm.py as they were read", "hashed by ai.py as they were read"),
-    # A line past this app's 100 columns.
-    ("where it was read. SIGNED: signed by it, the bytes",
-     "where it was read. SIGNED:\n        signed by it, the bytes"),
     # What only DA Assistant's conversations need, which share what their enclaves proved
     # and ask for it ahead of a message (its KeptAttestations and attest_ahead): an
     # operation here has one session, from its start to its end.

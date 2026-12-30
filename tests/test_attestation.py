@@ -566,7 +566,7 @@ class TeeAttestation(unittest.TestCase):
         came = stream_hash(server.stream())
         self.assertEqual(client.check_reply("chatcmpl-1", body_hash=came)[0],
                          privacy.VERIFIED)
-        self.assertEqual(client.check_reply("chatcmpl-1")[0], privacy.SIGNED,
+        self.assertEqual(client.check_reply("chatcmpl-1")[0], privacy.UNCHECKED,
                          "no bytes to compare")
         state, detail = client.check_reply("chatcmpl-1",
                                            body_hash=stream_hash(b"data: [DONE]\n\n"))
@@ -2395,14 +2395,26 @@ class Receipts(unittest.TestCase):
         self.assertEqual(self.check(client, server, **self.carried(other))[0],
                          privacy.FAILED)
 
-    def test_where_the_price_cannot_be_told_an_owned_up_change_is_not_compared(self):
+    def test_where_the_price_cannot_be_told_an_owned_up_change_is_not_verified(self):
+        """It read "signed, text not compared": nano-gpt could have had any change read so,
+        by owning up to one and making the prices take too long (SealedLore 3f3fcd0c)."""
         client, server = self.client()
         other = stream_hash(b"data: [DONE]\n\n")
         state, detail = self.check(client, server, body_hash=other, altered=True,
                                    receipt_id="rcpt-1")
-        self.assertEqual(state, privacy.SIGNED, detail)
-        self.assertIn("RedPill's receipt for it holds", detail)
-        self.assertIn("nano-gpt says it changed the reply after that was signed", detail)
+        self.assertEqual(state, privacy.UNCHECKED, detail)
+        self.assertIn("nano-gpt says it changed it after it was signed", detail)
+        # Nor is one changed and then ended early, which has no whole to compare.
+        state, detail = self.check(client, server, body_hash=None, altered=True,
+                                   receipt_id="rcpt-1")
+        self.assertEqual(state, privacy.UNCHECKED, detail)
+        self.assertIn("did not arrive whole", detail)
+        # A receipt that does not hold fails either, all the same.
+        for body_hash in (other, None):
+            client, server = self.client(upstream="failed")
+            self.assertEqual(self.check(client, server, body_hash=body_hash, altered=True,
+                                        receipt_id="rcpt-1")[0], privacy.FAILED)
+        client, server = self.client()
         # Bytes that match are verified, whatever it says of them.
         self.assertEqual(self.check(client, server, altered=True)[0], privacy.VERIFIED)
         # And owning up to a change excuses nothing else.
@@ -2572,9 +2584,9 @@ class ReplyMarks(unittest.TestCase):
         unchecked = tip(privacy.UNCHECKED, "this model's provider signs no replies")
         self.assertTrue(unchecked.startswith("Not verified: this model's provider signs no "
                                              "replies."))
-        self.assertIn("Nothing this app could check shows which machine answered it: "
-                      "nano-gpt routes each request, and a model may be served elsewhere "
-                      "when its provider is busy.", unchecked)
+        self.assertIn("Nothing this app could check shows that the attested enclave wrote "
+                      "this text: nano-gpt routes each request, and a model may be served "
+                      "elsewhere when its provider is busy.", unchecked)
         self.assertIn("in the clear", unchecked)
         self.assertNotIn("Strict", unchecked)
         self.assertIn("Its model is attested again before anything more is sent to it",
@@ -2599,7 +2611,8 @@ class ReplyMarks(unittest.TestCase):
         server.signer = KEY
         relaxed = PrivacySession(API_URL, "k", TEXT, tee_factory=server.tee_client)
         relaxed.ensure()
-        signed = relaxed.check_reply("chatcmpl-1")
+        with mock.patch.object(privacy, "REBUILT_STREAMS", {TEXT}):
+            signed = relaxed.check_reply("chatcmpl-1")
         self.assertEqual(signed.state, privacy.SIGNED)
         self.assertFalse(signed.doubted)
 

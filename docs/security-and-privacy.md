@@ -408,16 +408,16 @@ nano-gpt keeps of it, signed by the attested key:
   that gives them the signed hash proves that the field was all that was missing: the
   hash covers every byte, and nothing but a number called `cost`, in the reply's token
   counts, is ever put in. The mark's tooltip says when this was done.
-- *TEE, signed, text not compared*: signed by the attested key, but the bytes could not
-  be compared: nano-gpt rewrites the model's replies (`TEE/gemma-4-31b-it`), the reply
-  was cut short and has no whole, or nano-gpt said it changed the reply and the price
-  couldn't be found in the three seconds given to it. What was changed is then
-  nano-gpt's word.
+- *TEE, signed, text not compared*: signed by the attested key, but the bytes cannot be
+  compared, as nano-gpt rewrites the model's replies (`TEE/gemma-4-31b-it`, the only one).
+  What was changed is then nano-gpt's word.
 - *⚠ TEE, check failed*: signed by another key, for bytes that differ in more than that
   price, or its receipt does not hold (another key, another reply, one served before this request was sent, or a model
   that was not verified).
 - *⚠ TEE, not verified*: no record could be read — Chutes signs none, or the check could
-  not be made. A reply of a model attested through RedPill's gateway alone also reads
+  not be made — or the text could not be compared with it: the reply was cut short and has
+  no whole, or nano-gpt said it changed the reply and the price couldn't be found in the
+  three seconds given to it. Nothing then shows that the enclave wrote it. A reply of a model attested through RedPill's gateway alone also reads
   this unless its receipt holds, since only the receipt says the model's own enclave
   answered.
 

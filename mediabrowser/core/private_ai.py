@@ -1831,14 +1831,15 @@ class TeeClient:
             signed (EIP-191) by the key the attestation bound;
           - the response's hash, that of the exact bytes the stream carried
             (`body_hash`, "sha256:...", hashed by ai.py as they were read) - but for a
-            model whose stream nano-gpt rebuilds (REBUILT_STREAMS), and a stream that
-            did not arrive whole (no `body_hash`), whose bytes are not compared. Where
-            they differ, the price nano-gpt takes out of a reply is looked for and put
-            back in the bytes themselves (`carried`, a tee_price.Carried): one that
-            makes them those signed proves that nothing else was changed, and the
-            reply is verified, whatever nano-gpt says of it. Where none does, it
-            fails. Only where not every price could be tried, and nano-gpt says it
-            changed the reply (`altered`, says_altered), can neither be said: SIGNED;
+            model whose stream nano-gpt rebuilds (REBUILT_STREAMS), whose bytes are not
+            compared. Where they differ, the price nano-gpt takes out of a reply is looked
+            for and put back in the bytes themselves (`carried`, a tee_price.Carried): one
+            that makes them those signed proves that nothing else was changed, and the
+            reply is verified, whatever nano-gpt says of it. Where none does, it fails.
+            Where neither can be said - not every price could be tried and nano-gpt says it
+            changed the reply (`altered`, says_altered), or it did not arrive whole (no
+            `body_hash`) - it is UNCHECKED, and never SIGNED, or nano-gpt could have any
+            change read so (SealedLore 3f3fcd0c, Dec 29 2026);
           - RedPill's receipt, signed (Ed25519) by a key of the keyset kept at
             attestation (_take_keyset), for the same two hashes, saying its upstream was
             verified, as nano-gpt requires (_receipt_holds);
@@ -1858,10 +1859,10 @@ class TeeClient:
 
         VERIFIED: signed by the attested key, for these exact bytes, or these and the
         price that was taken out of them, its receipt holding where it was read. SIGNED:
-        signed by it, the bytes not compared. FAILED: signed
-        by another key, or for other bytes, or a receipt that does not hold or was served
-        at another time than this request. UNCHECKED:
-        no record could be read, the gateway's keys changed since it was attested, or -
+        signed by it, the bytes of a kind that cannot be compared. FAILED: signed by
+        another key, or for other bytes, or a receipt that does not hold or was served at
+        another time than this request. UNCHECKED: no record could be read, its bytes
+        could not be told from others, the gateway's keys changed since it was attested, or -
         for a model attested through the gateway alone (receipt_required) - no receipt
         held under the attested keys, the only word that the model's own enclave
         answered it.
@@ -1905,10 +1906,12 @@ class TeeClient:
         request_hash, _colon, response_hash = text.partition(":")
         # However the model is written, as is_tee reads it.
         rebuilt = str(self.model).strip().lower() in {m.lower() for m in REBUILT_STREAMS}
-        compared, price = bool(body_hash) and not rebuilt, None
-        if compared and f"sha256:{response_hash.lower()}" != body_hash:
-            price = (tee_price.restored(carried, response_hash) if carried is not None
-                     else tee_price.UNTOLD)
+        # What kept its text from being compared, though it could have been.
+        price, untold = None, "" if body_hash or rebuilt else (
+            "it did not arrive whole, so its text could not be compared with the record "
+            "the attested key signed")
+        if body_hash and not rebuilt and f"sha256:{response_hash.lower()}" != body_hash:
+            price = tee_price.restored(carried, response_hash)
             if price == tee_price.MORE and altered:
                 return ReplyCheck(FAILED, (f"the attested key {key} signed a record of "
                                            f"other bytes than the reply that came: "
@@ -1917,7 +1920,9 @@ class TeeClient:
             if price == tee_price.MORE or (price == tee_price.UNTOLD and not altered):
                 return ReplyCheck(FAILED, (f"the attested key {key} signed a record of "
                                            f"other bytes than the reply that came"))
-            compared = price != tee_price.UNTOLD
+            if price == tee_price.UNTOLD:
+                untold = ("nano-gpt says it changed it after it was signed, and whether it "
+                          "changed more than the price it takes out could not be told")
         receipt = body.get("receipt")
         read = isinstance(receipt, dict) and self.keyset is not None
         if read:
@@ -1945,19 +1950,21 @@ class TeeClient:
                                           f"a receipt says the model's own enclave answered "
                                           f"it: the gateway's signature on its record says "
                                           f"only that it passed through"))
+        if untold:
+            # Never SIGNED: nano-gpt could have any change read so, by owning up to one and
+            # making the prices take too long, or by ending the reply early. From
+            # SealedLore (3f3fcd0c, Dec 29 2026).
+            return ReplyCheck(UNCHECKED, untold)
         held = "; RedPill's receipt for it holds" if read else ""
-        if compared:
+        if not rebuilt:
             put_back = (f" once what RedPill charged for it (${price}), which nano-gpt "
                         f"takes out, is put back" if price else "")
             found = ReplyCheck(VERIFIED, (f"signed by the attested key {key}, for the exact "
                                           f"bytes that came{put_back}{held}"))
         else:
-            why = ("nano-gpt rebuilds this model's stream" if rebuilt
-                   else "the reply did not arrive whole" if not body_hash
-                   else "nano-gpt says it changed the reply after that was signed, and "
-                        "whether only the price was taken out could not be told")
             found = ReplyCheck(SIGNED, (f"signed by the attested key {key}{held}; its text "
-                                        f"was not compared with the record: {why}"))
+                                        f"was not compared with the record: nano-gpt "
+                                        f"rebuilds this model's stream"))
         if not name_upstream:
             return found
         if not read:
@@ -2372,7 +2379,7 @@ class PrivacySession:
         mode: until Nov 2026 only strict attestation did so, where every other DA
         app does in every mode. With strict attestation, so does one that proved
         less than a verified one where the attested keys were to sign it (_signs):
-        a record that could not be read, or whose text could not be compared."""
+        a record that could not be read, or a text that could not be compared with it."""
         if self.kind == E2EE:
             # The suite it was sealed with, said beside it (DA Assistant's 1cedde2).
             sealing = getattr(self.attestation, "sealing", "") or ""
@@ -2586,9 +2593,9 @@ def receipt_tip(receipt, relay="nano-gpt"):
                 "not signed by the attested key, not the text that was signed, or its "
                 "receipt does not hold (another key, another reply, one served before this "
                 "request was sent, or a model that was not verified)." + again)
-    return (f"Not verified: {receipt.detail}. Nothing this app could check shows which "
-            "machine answered it: nano-gpt routes each request, and a model may be "
-            "served elsewhere when its provider is busy." + again + _CLEAR)
+    return (f"Not verified: {receipt.detail}. Nothing this app could check shows that the "
+            "attested enclave wrote this text: nano-gpt routes each request, and a model "
+            "may be served elsewhere when its provider is busy." + again + _CLEAR)
 
 
 def receipt_label(receipt):

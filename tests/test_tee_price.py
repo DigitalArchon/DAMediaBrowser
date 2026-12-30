@@ -10,6 +10,8 @@ signed as RedPill returned it, and arrives as nano-gpt passes it on.
 
 import hashlib
 import json
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -164,7 +166,7 @@ class NothingElse(unittest.TestCase):
         for broken in (b'{"usage":{"prompt_tokens":', b'{"usage":{"prompt_tokens":-1}}',
                        b'{"usage":{"prompt_tokens":true,"completion_tokens":1}}',
                        b'{"usage":{}}', b'{"usage":{"a":"\xff"}}',
-                       b'{"usage":' + b'{"a":' * 100_000):
+                       b'{"usage":' + b'{"a":' * 10_000):
             self.assertEqual(restored(signed, broken), tee_price.MORE, broken[:50])
 
 
@@ -175,6 +177,44 @@ class Limits(unittest.TestCase):
         ticks = iter([0, *[tee_price.SEARCH_SECONDS + 1] * 9])
         self.assertEqual(restored(signed, came, clock=lambda: next(ticks)),
                          tee_price.UNTOLD)
+
+    def test_a_line_full_of_usages_is_not_read_over_and_over(self):
+        """Each is read with the rest of its line: 32 MB of them on one line was hours of
+        copying, on the thread the reply came on (SealedLore, Dec 29 2026)."""
+        one = b'"usage":{"prompt_tokens":1,"completion_tokens":1},'
+        for data in (b"data: {" + one * 20_000 + b'"a":1}\n\n',
+                     (b"data: {" + one * 1000 + b'"a":1}\n\n') * 700):
+            with mock.patch.object(tee_price, "_places", side_effect=AssertionError):
+                self.assertEqual(restored(b"other", data), tee_price.UNTOLD)
+
+    def test_nor_is_what_follows_a_lone_one_hashed_for_each_price(self):
+        """With 30 MB after it, looking at the clock every 2,048 prices was an hour
+        between looks."""
+        signed, came = at_its_end()
+        after = b": " + b"x" * tee_price.AFTER_USAGE_MOST_BYTES + b"\n\n"
+        with mock.patch.object(tee_price, "_places", side_effect=AssertionError):
+            self.assertEqual(restored(signed + after, came + after), tee_price.UNTOLD)
+        # A guard: with a usage in every piece there is as much after the first of any
+        # long reply, and its prices are tried.
+        signed, came = in_each((150, 600, None), words=("The", " tide") * 400)
+        self.assertGreater(len(came), tee_price.AFTER_USAGE_MOST_BYTES)
+        self.assertNotIn(restored(signed, came), (tee_price.MORE, tee_price.UNTOLD))
+
+    def test_a_stop_ends_the_search(self):
+        _signed, came = at_its_end(sent=90_000, answered=30_000, cached=1000)
+        stop = threading.Event()
+        with mock.patch.object(tee_price, "SEARCH_SECONDS", 60):
+            timer = threading.Timer(0.2, stop.set)
+            timer.start()
+            began = time.monotonic()
+            self.assertEqual(restored(b"other", came, stop=stop), tee_price.UNTOLD)
+            self.assertTrue(stop.is_set())
+            # Pressed before it began, it is over at its first look.
+            self.assertEqual(restored(b"other", came, stop=stop), tee_price.UNTOLD)
+            self.assertLess(time.monotonic() - began, 20)
+
+    def test_bytes_that_were_not_kept_cannot_be_told(self):
+        self.assertEqual(tee_price.restored(None, "0" * 64), tee_price.UNTOLD)
 
     def test_a_reply_too_long_to_keep_is_hashed_all_the_same(self):
         signed, came = at_its_end()
