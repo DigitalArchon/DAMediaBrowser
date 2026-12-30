@@ -353,7 +353,10 @@ class TestTee:
         assert "reply: ✓ TEE, verified" in listed.detail
         assert "received by the attested TEE" in listed.how
 
-    def test_but_not_one_changed_in_any_other_way_whatever_nano_gpt_says(self, tee_stream):
+    def test_but_not_one_changed_in_any_other_way_whatever_nano_gpt_says(self, tee_stream,
+                                                                        monkeypatch):
+        # every price is tried, however slow the machine
+        monkeypatch.setattr(ai.tee_price, "SEARCH_SECONDS", 60)
         server = FakeNanoGpt(reply="Glass Harbor")
         server.price_taken_out()
         server.reply = "Glass Harbour"

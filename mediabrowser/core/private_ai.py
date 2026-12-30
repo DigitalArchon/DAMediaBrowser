@@ -591,8 +591,8 @@ SHORTFALL_TIPS = {
         "nano-gpt's relay."),
     "receipt keys expired": (
         "Receipt keys expired: the gateway's keyset names no time its keys hold until that "
-        "this app can read, so its receipts are not read. (Keys past their time are "
-        "refused.)"),
+        "this app can read, so its receipts are not read, and no reply reads as "
+        "verified. (Keys past their time are refused.)"),
     "no GPU evidence": (
         "No GPU evidence: none was offered, so no GPU was checked. For a model attested "
         "through RedPill's gateway, each reply's receipt carries the gateway's word that "

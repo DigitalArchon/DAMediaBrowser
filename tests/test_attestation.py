@@ -2380,6 +2380,9 @@ class Receipts(unittest.TestCase):
                          privacy.FAILED)
 
     def test_one_changed_in_any_other_way_fails_whether_nano_gpt_owns_up_or_not(self):
+        patient = mock.patch.object(tee_price, "SEARCH_SECONDS", 60)
+        patient.start()                 # every price is tried, however slow the machine
+        self.addCleanup(patient.stop)
         client, server, came = self.priced()
         other = came.replace(b"Hello", b"Hallo")
         self.assertNotEqual(other, came)
