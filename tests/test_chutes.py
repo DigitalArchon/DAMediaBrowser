@@ -260,7 +260,7 @@ class FakeChutes:
                 return Response(401, {"detail": "Can't find a user with that api key"})
             listed = []
             for instance in self.instances[:5]:
-                tokens = [secrets.token_urlsafe(24) for _ in range(10)]
+                tokens = [f"17986544.{secrets.token_urlsafe(24)}" for _ in range(10)]
                 self.issued.update({t: instance.id for t in tokens})
                 listed.append({"instance_id": instance.id, "e2e_pubkey": instance.pubkey,
                                "nonces": tokens})
@@ -388,6 +388,29 @@ class SealedToAnAttestedInstance(unittest.TestCase):
         now[0] += chutes.REATTEST_SECONDS + 1
         ask(chutes_client)
         self.assertEqual(self.fake.count(f"/chutes/{CHUTE}/evidence"), 2)
+
+    def test_an_attested_instance_is_used_while_anothers_evidence_takes_too_long(self):
+        """Chutes took 54 seconds over a newcomer\'s evidence, longer than nonces live (live, Dec 30
+        2026): the request is sealed to the instance attested a moment before instead."""
+        now = [1000.0]
+        chutes_client = client(self.fake, clock=lambda: now[0])
+        newcomer = FakeInstance()
+
+        def slow(instance, then=lambda: None):
+            was = instance.evidence
+
+            def evidence(nonce, **how):
+                now[0] += 55
+                then()
+                return was(nonce, **how)
+
+            instance.evidence = evidence
+
+        slow(newcomer)
+        slow(self.fake.instances[-1], lambda: setattr(self.fake, "instances", [*self.fake.instances, newcomer]))
+        ask(chutes_client)
+        self.assertEqual(self.fake.count(f"/e2e/instances/{CHUTE}"), 2)     # its nonces had run out
+        self.assertEqual(self.fake.count(f"/instances/{newcomer.id}/evidence"), 0)
 
     def test_an_instance_first_seen_since_the_chutes_evidence_is_attested_alone(self):
         chutes_client = client(self.fake)
@@ -763,7 +786,7 @@ class RealChutesEvidence(unittest.TestCase):
                             "e2e_pubkey": base64.b64encode(
                                 mlkem.MLKEM768PrivateKey.generate().public_key()
                                 .public_bytes_raw()).decode(),
-                            "nonces": [secrets.token_urlsafe(24) for _ in range(10)]}
+                            "nonces": [f"17986544.{secrets.token_urlsafe(24)}" for _ in range(10)]}
                            for item in items]
                 return Response(200, {"instances": made_up, "nonce_expires_in": 60})
             if asked.path == f"/chutes/{real['chute_id']}/evidence":
